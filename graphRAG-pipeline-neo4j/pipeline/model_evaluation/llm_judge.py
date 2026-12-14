@@ -1,4 +1,4 @@
-"""deepeval judge backed by the pipeline's own LLM (Groq), so metrics never fall back to OpenAI.
+"""deepeval judge backed by the pipeline's own LLM so metrics use the same small model, never deepeval's own default.
 
     metric = FaithfulnessMetric(model=LLMJudge(), threshold=0.8)
 """
@@ -16,7 +16,7 @@ JUDGE_MODEL = get_value_from_env("DEFAULT_TEST_MODEL", DEFAULT_LLM_MODEL)
 class LLMJudge(DeepEvalBaseLLM):
     def __init__(self, model_key: Optional[str] = None):
         self.llm, model_name, _ = get_llm(model_key or JUDGE_MODEL)
-        super().__init__(model_name)  # also calls load_model()
+        super().__init__(model_name)
 
     def load_model(self):
         return self.llm

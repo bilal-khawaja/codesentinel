@@ -23,7 +23,7 @@ class RuleInfo:
     kind: str
     category: str
     cwe: Optional[str]
-    severity: str      # default; a rule can lower or raise it per hit
+    severity: str
     confidence: str
     title: str
     explanation: str
@@ -35,14 +35,14 @@ class RuleInfo:
 class Hit:
     rule_id: str
     node: ast.AST
-    severity: Optional[str] = None   # overrides RuleInfo.severity
-    evidence: Optional[str] = None   # overrides the source line (used to mask secrets)
+    severity: Optional[str] = None
+    evidence: Optional[str] = None
 
 
 @dataclass
 class _Context:
-    aliases: Dict[str, str]          # local name -> real dotted name ("sp" -> "subprocess")
-    with_items: set                  # ids of expressions used as `with <expr>:`
+    aliases: Dict[str, str]
+    with_items: set
     is_test: bool
 
 
@@ -264,7 +264,7 @@ def _sql_injection(node, ctx) -> Iterator[Hit]:
 def _hardcoded_secret(node, ctx) -> Iterator[Hit]:
     for name, value in _named_values(node):
         if SECRET_NAME.search(name) and not NOT_A_SECRET_NAME.search(name) and _is_secret_literal(value):
-            yield Hit("hardcoded-secret", node, evidence=f'{name} = "***"')  # the value is never copied
+            yield Hit("hardcoded-secret", node, evidence=f'{name} = "***"')
             return
     if _is_str_constant(node) and KNOWN_CREDENTIAL.search(node.value):
         yield Hit("hardcoded-secret", node, evidence='known credential format "***"')
@@ -375,7 +375,7 @@ def scan_source(source: str, file_name: str, info: Optional[CodeInfo] = None) ->
     name the function or class it is in. Returns findings ordered by line."""
     try:
         tree = ast.parse(source)
-    except SyntaxError as error:  # IndentationError and TabError are subclasses
+    except SyntaxError as error:
         return [_syntax_finding(error, source, file_name, info)]
 
     ctx = _Context(
@@ -389,7 +389,7 @@ def scan_source(source: str, file_name: str, info: Optional[CodeInfo] = None) ->
         for rule in _RULES:
             for hit in rule(node, ctx):
                 start = getattr(hit.node, "lineno", 1)
-                if (hit.rule_id, start) in seen:  # e.g. a secret found by its name and again by its format
+                if (hit.rule_id, start) in seen:
                     continue
                 seen.add((hit.rule_id, start))
                 findings.append(_to_finding(hit, start, lines, file_name, info))

@@ -1,4 +1,4 @@
-"""Tests of llm_setup/llm.py: building a Gemini or OpenAI-compatible (Groq) model from the env config, the 429 backoff,
+"""Tests of llm_setup/llm.py: building an OpenAI model from the env config, the model allowlist, the 429 backoff,
 and native structured output. Offline: pydantic-ai's FunctionModel stands in for the LLM, time.sleep is patched."""
 import asyncio
 
@@ -7,14 +7,13 @@ from pydantic import BaseModel
 from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import ModelResponse, TextPart
 from pydantic_ai.models.function import FunctionModel
-from pydantic_ai.models.google import GoogleModel
 from pydantic_ai.profiles import ModelProfile
 
 from pipeline.graphdb.db import UniversalTokenUsageHandler
 from pipeline.llm_setup import llm as llm_module
 from pipeline.llm_setup.llm import LLMHandle, get_llm
 
-CONFIG_KEY = "LLM_MODEL_CONFIG_GROQ_UNIT_TEST"
+CONFIG_KEY = "LLM_MODEL_CONFIG_OPENAI_UNIT_TEST"
 
 
 def http_error(status=429, body=None):
@@ -44,51 +43,42 @@ def sleeps(monkeypatch):
     return waited
 
 
-# --- get_llm ---
 
-def test_get_llm_builds_a_groq_model_from_env(monkeypatch):
-    monkeypatch.setenv(CONFIG_KEY, "openai/gpt-oss-20b,https://api.groq.com/openai/v1,gsk_test")
-    handle, model_name, usage = get_llm("groq_unit_test")
+@pytest.mark.parametrize("name", ["gpt-4.1-mini", "gpt-4.1-nano"])
+def test_get_llm_builds_an_openai_model_from_env(monkeypatch, name):
+    monkeypatch.setenv(CONFIG_KEY, f"{name},sk-test")
+    handle, model_name, usage = get_llm("openai_unit_test")
     assert isinstance(handle, LLMHandle)
-    assert model_name == "openai/gpt-oss-20b"
-    assert handle.model.model_name == "openai/gpt-oss-20b"
-    assert "api.groq.com" in str(handle.model.client.base_url)
+    assert model_name == name
+    assert handle.model.model_name == name
+    assert "api.openai.com" in str(handle.model.client.base_url)
     assert isinstance(usage, UniversalTokenUsageHandler)
 
 
+@pytest.mark.parametrize("name", ["gpt-4.1", "gpt-4o", "gpt-5", "gemini-3.5-flash"])
+def test_get_llm_rejects_other_models(monkeypatch, name):
+    monkeypatch.setenv(CONFIG_KEY, f"{name},sk-test")
+    with pytest.raises(Exception, match="not allowed"):
+        get_llm("openai_unit_test")
+
+
 def test_get_llm_key_is_uppercased_with_dots_as_underscores(monkeypatch):
-    monkeypatch.setenv(CONFIG_KEY, "m,https://h.example/v1,k")
-    assert get_llm("groq.unit.test")[1] == "m"
+    monkeypatch.setenv(CONFIG_KEY, "gpt-4.1-mini,sk-test")
+    assert get_llm("openai.unit.test")[1] == "gpt-4.1-mini"
 
 
 def test_get_llm_without_config_raises(monkeypatch):
     monkeypatch.delenv(CONFIG_KEY, raising=False)
     with pytest.raises(Exception, match="not defined"):
-        get_llm("groq_unit_test")
+        get_llm("openai_unit_test")
 
 
-def test_get_llm_rejects_a_value_without_endpoint(monkeypatch):
-    monkeypatch.setenv(CONFIG_KEY, "just-a-model,gsk_test")
+def test_get_llm_rejects_a_value_without_key(monkeypatch):
+    monkeypatch.setenv(CONFIG_KEY, "gpt-4.1-mini")
     with pytest.raises(Exception, match="Error while creating LLM"):
-        get_llm("groq_unit_test")
+        get_llm("openai_unit_test")
 
 
-def test_get_llm_builds_a_gemini_model_from_env(monkeypatch):
-    monkeypatch.setenv("LLM_MODEL_CONFIG_GEMINI_UNIT_TEST", "gemini-3.5-flash-lite,test-key")
-    handle, model_name, usage = get_llm("gemini_unit_test")
-    assert isinstance(handle, LLMHandle)
-    assert isinstance(handle.model, GoogleModel)
-    assert model_name == "gemini-3.5-flash-lite"
-    assert isinstance(usage, UniversalTokenUsageHandler)
-
-
-def test_get_llm_rejects_a_gemini_value_without_key(monkeypatch):
-    monkeypatch.setenv("LLM_MODEL_CONFIG_GEMINI_UNIT_TEST", "gemini-3.5-flash-lite")
-    with pytest.raises(Exception, match="Error while creating LLM"):
-        get_llm("gemini_unit_test")
-
-
-# --- backoff delay ---
 
 @pytest.mark.parametrize("attempt,expected", [(0, 2.0), (1, 4.0), (2, 8.0), (4, 32.0)])
 def test_rate_limit_delay_doubles(attempt, expected):
@@ -109,7 +99,6 @@ def test_daily_quota_is_not_retried():
     assert llm_module._backoff_delay(http_error(429, GEMINI_DAILY_QUOTA), 0) is None
 
 
-# --- backoff loops ---
 
 def test_sync_backoff_retries_until_success(sleeps):
     calls = []
@@ -159,10 +148,8 @@ def test_async_backoff_retries_until_success(sleeps):
     assert len(calls) == 2 and sleeps == [2.0]
 
 
-# --- LLMHandle ---
 
 def make_handle(respond):
-    # Groq's gpt-oss models support json_schema output; the fake model has to say so for NativeOutput
     model = FunctionModel(respond, profile=ModelProfile(supports_json_schema_output=True))
     return LLMHandle(model, "openai/gpt-oss-20b", UniversalTokenUsageHandler())
 

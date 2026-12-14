@@ -12,6 +12,8 @@ from .models import Confidence, Finding, Kind, Severity, make_finding_id
 from .rules import symbol_at
 from .verify import clean_cwe, contradiction, locate_evidence, redact
 
+logger = logging.getLogger(__name__)
+
 
 class ReviewedFinding(BaseModel):
     kind: Kind
@@ -51,7 +53,7 @@ class VerifyOutput(BaseModel):
 
 @dataclass
 class DismissedFinding:
-    finding: Finding   # the rule finding the LLM judged a false positive
+    finding: Finding
     reason: str
 
 
@@ -60,7 +62,7 @@ class UnitResult:
     unit: ReviewUnit
     findings: List[Finding] = field(default_factory=list)
     dismissed: List[DismissedFinding] = field(default_factory=list)
-    dropped: List[str] = field(default_factory=list)  # LLM findings that failed verification, with the reason
+    dropped: List[str] = field(default_factory=list)
     error: Optional[str] = None
 
 
@@ -105,8 +107,7 @@ async def review_unit(
             CODE_REVIEW_SYSTEM_PROMPT, prompt, ReviewOutput, label=f"review:{unit.symbol or 'module'}"
         )
     except Exception as e:
-        logging.error(f"Review of {unit.file}::{unit.symbol} failed: {e}")
-        # keep what the rules found; the LLM could not add to it
+        logger.error(f"Review of {unit.file}::{unit.symbol} failed: {e}")
         return UnitResult(unit=unit, findings=list(rule_findings), error=str(e))
     result = merge_review(unit, rule_findings, output, info)
     await verify_new_findings(llm, unit, result)
@@ -138,7 +139,7 @@ async def verify_new_findings(llm, unit: ReviewUnit, result: UnitResult) -> None
             label=f"verify:{unit.symbol or 'module'}",
         )
     except Exception as e:
-        logging.warning(f"Verification of {unit.file}::{unit.symbol} failed, keeping its findings: {e}")
+        logger.warning(f"Verification of {unit.file}::{unit.symbol} failed, keeping its findings: {e}")
         return
     rejected = {v.id: v.reason for v in output.verdicts if not v.real}
     kept = []
@@ -162,10 +163,10 @@ def merge_review(unit: ReviewUnit, rule_findings: List[Finding], output: ReviewO
     for draft in output.findings:
         confirmed = pending.pop(draft.confirms, None) if draft.confirms else None
         confirmed = confirmed or _same_problem(pending, draft)
-        if confirmed:  # lines and evidence stay the rule's; the LLM only supplies the explanation
+        if confirmed:
             result.findings.append(_confirm(confirmed, draft))
             continue
-        if draft.confidence == "low":  # the prompt calls low confidence "a hunch": hunches are the noise
+        if draft.confidence == "low":
             result.dropped.append(f"{draft.title}: low-confidence new finding")
             continue
         reason = contradiction(draft, unit)
@@ -179,7 +180,7 @@ def merge_review(unit: ReviewUnit, rule_findings: List[Finding], output: ReviewO
         draft = draft.model_copy(update={"start_line": lines[0], "end_line": lines[1]})
         result.findings.append(_new_finding(draft, unit, info))
 
-    result.findings += pending.values()  # rule findings the LLM neither confirmed nor dismissed
+    result.findings += pending.values()
     result.findings = list({f.id: f for f in result.findings}.values())
     return result
 

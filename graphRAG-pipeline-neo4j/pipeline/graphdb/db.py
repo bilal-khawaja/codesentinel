@@ -8,7 +8,8 @@ from typing import Any, Dict, List, Optional
 
 from neo4j import GraphDatabase
 from neo4j.exceptions import TransientError
-# [OPENAI-DISABLED] from openai import OpenAI
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -19,7 +20,6 @@ class Neo4jCredentials:
     database: str = "neo4j"
 
 
-# --- Graph document schema (replacement for langchain's Node/Relationship/GraphDocument) ---
 
 @dataclass
 class GraphNode:
@@ -100,9 +100,8 @@ def save_graphDocuments_in_neo4j(
         """
         
         if not graph_document_list:
-                logging.info("No GraphDocuments to save.")
+                logger.info("No GraphDocuments to save.")
                 return
-        # Deduplicate & prepare parameterized node payload
         nodes_map: Dict[str, Dict[str, Any]] = {}
         for gdoc in graph_document_list:
             for node in gdoc.nodes:
@@ -119,16 +118,12 @@ def save_graphDocuments_in_neo4j(
                         "properties": props
                     }
                 else:
-                    # In-memory merge for duplicate entity descriptions in the same batch, if desc is not same as existing extend the existing description and add 
-                    # the new description to it, separated by a pipe (|) character. This ensures that we don't lose any information from duplicate nodes in the same batch.
                     existing_desc = nodes_map[nid]["description"]
                     if desc and desc not in existing_desc:
                         nodes_map[nid]["description"] = f"{existing_desc} | {desc}" if existing_desc else desc
 
-        # Sort nodes by ID to enforce deterministic lock ordering and prevent deadlocks
         nodes_payload = sorted(list(nodes_map.values()), key=lambda x: x["id"])
 
-        # Prepare parameterized relationship payload
         rels_list: List[Dict[str, Any]] = []
         for gdoc in graph_document_list:
             for rel in gdoc.relationships:
@@ -149,10 +144,8 @@ def save_graphDocuments_in_neo4j(
                     "properties": props
                 })
 
-        # Sort relationships by source_id, target_id to maintain lock hierarchy
         rels_payload = sorted(rels_list, key=lambda x: (x["source_id"], x["target_id"]))
 
-        # Parametric Cypher Queries with UNWIND
         nodes_query = """
         UNWIND $nodes AS node
         MERGE (n:`__Entity__` {id: node.id})
@@ -195,7 +188,6 @@ def save_graphDocuments_in_neo4j(
             r.updated_at = timestamp()
         """
 
-        # Retry loop wrapping the batch queries
         retries = 0
         while retries < max_retries:
             try:
@@ -207,12 +199,12 @@ def save_graphDocuments_in_neo4j(
             except TransientError as e:
                 if "DeadlockDetected" in str(e):
                     retries += 1
-                    logging.info(f"Deadlock detected during batch write. Retrying {retries}/{max_retries} in {delay}s...")
+                    logger.info(f"Deadlock detected during batch write. Retrying {retries}/{max_retries} in {delay}s...")
                     time.sleep(delay)
                 else:
                     raise
 
-        logging.error("Failed to execute batch ingestion query after maximum retries due to persistent deadlocks.")
+        logger.error("Failed to execute batch ingestion query after maximum retries due to persistent deadlocks.")
         raise RuntimeError("Batch query execution failed after multiple retries due to deadlock.")
 
 def handle_backticks_nodes_relationship_id_type(graph_document_list: List[GraphDocument]):
@@ -264,11 +256,11 @@ def execute_graph_query(graph, query, params=None, max_retries=3, delay=2):
         except TransientError as e:
             if "DeadlockDetected" in str(e):
                 retries += 1
-                logging.info(f"Deadlock detected. Retrying {retries}/{max_retries} in {delay} seconds...")
+                logger.info(f"Deadlock detected. Retrying {retries}/{max_retries} in {delay} seconds...")
                 time.sleep(delay)
             else:
                 raise
-    logging.error("Failed to execute query after maximum retries due to persistent deadlocks.")
+    logger.error("Failed to execute query after maximum retries due to persistent deadlocks.")
     raise RuntimeError("Query execution failed after multiple retries due to deadlock.")
 
 
@@ -300,53 +292,10 @@ def get_value_from_env(key_name: str, default_value: Any = None, data_type: type
     elif default_value is not None:
         return convert_type(default_value, data_type)
     else:
-        logging.error(f"Environment variable '{key_name}' not found and no default value provided.")
+        logger.error(f"Environment variable '{key_name}' not found and no default value provided.")
         return None
 
 
-# --- Embedding model loading ---
-
-# [OPENAI-DISABLED] class OpenAIEmbeddingFunction:
-# [OPENAI-DISABLED]     """Small drop-in replacement for langchain_openai.OpenAIEmbeddings exposing
-# [OPENAI-DISABLED]     just the .embed_query(text) method downstream code relies on, backed
-# [OPENAI-DISABLED]     directly by the `openai` SDK."""
-# [OPENAI-DISABLED]
-# [OPENAI-DISABLED]     def __init__(self, model: str, api_key: Optional[str] = None):
-# [OPENAI-DISABLED]         self.model = model
-# [OPENAI-DISABLED]         api_key = api_key or get_value_from_env("OPENAI_API_KEY")
-# [OPENAI-DISABLED]         if not api_key:
-# [OPENAI-DISABLED]             raise ValueError(
-# [OPENAI-DISABLED]                 "OPENAI_API_KEY is not set. Add it to pipeline/.env (or export it) "
-# [OPENAI-DISABLED]                 "so embeddings can be generated."
-# [OPENAI-DISABLED]             )
-# [OPENAI-DISABLED]         self._client = OpenAI(api_key=api_key)
-# [OPENAI-DISABLED]
-# [OPENAI-DISABLED]     def embed_query(self, text: str) -> List[float]:
-# [OPENAI-DISABLED]         text = text.replace("\n", " ") if text else " "
-# [OPENAI-DISABLED]         response = self._client.embeddings.create(model=self.model, input=[text])
-# [OPENAI-DISABLED]         return response.data[0].embedding
-# [OPENAI-DISABLED]
-# [OPENAI-DISABLED]
-# [OPENAI-DISABLED] def load_embedding_model(embedding_provider: str, embedding_model_name: str):
-# [OPENAI-DISABLED]     model_dimensions = {
-# [OPENAI-DISABLED]         "openai": {
-# [OPENAI-DISABLED]             "text-embedding-3-large": 3072,
-# [OPENAI-DISABLED]             "text-embedding-3-small": 1536,
-# [OPENAI-DISABLED]             "text-embedding-ada-002": 1536,
-# [OPENAI-DISABLED]         },
-# [OPENAI-DISABLED]     }
-# [OPENAI-DISABLED]
-# [OPENAI-DISABLED]     provider = embedding_provider.lower()
-# [OPENAI-DISABLED]     model = embedding_model_name
-# [OPENAI-DISABLED]
-# [OPENAI-DISABLED]     if provider != "openai" or model not in model_dimensions["openai"]:
-# [OPENAI-DISABLED]         raise ValueError(f"Unsupported provider/model: {provider}/{model}")
-# [OPENAI-DISABLED]
-# [OPENAI-DISABLED]     dimension = model_dimensions[provider][model]
-# [OPENAI-DISABLED]     embeddings = OpenAIEmbeddingFunction(model=model)
-# [OPENAI-DISABLED]
-# [OPENAI-DISABLED]     logging.info(f"Embedding: Using {provider} - {model}, Dimension: {dimension}")
-# [OPENAI-DISABLED]     return embeddings, dimension
 
 
 class LocalEmbeddingFunction:
@@ -358,7 +307,7 @@ class LocalEmbeddingFunction:
     def __init__(self, model: str):
         self.model = model
         if model not in self._models:
-            from fastembed import TextEmbedding  # lazy: keeps import-time light
+            from fastembed import TextEmbedding
 
             self._models[model] = TextEmbedding(
                 model_name=model, cache_dir=get_value_from_env("FASTEMBED_CACHE_DIR") or None
@@ -380,7 +329,6 @@ def load_embedding_model(embedding_provider: str, embedding_model_name: str):
             "BAAI/bge-small-en-v1.5": 384,
         },
     }
-    # [OPENAI-DISABLED] model_dimensions = {"openai": {"text-embedding-3-large": 3072, "text-embedding-3-small": 1536, "text-embedding-ada-002": 1536}}
 
     provider = embedding_provider.lower()
     model = embedding_model_name
@@ -391,7 +339,7 @@ def load_embedding_model(embedding_provider: str, embedding_model_name: str):
     dimension = model_dimensions[provider][model]
     embeddings = LocalEmbeddingFunction(model=model)
 
-    logging.info(f"Embedding: Using {provider} - {model}, Dimension: {dimension}")
+    logger.info(f"Embedding: Using {provider} - {model}, Dimension: {dimension}")
     return embeddings, dimension
 
 

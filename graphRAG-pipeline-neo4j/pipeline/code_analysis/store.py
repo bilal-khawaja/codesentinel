@@ -20,6 +20,8 @@ from ..shared.constants import DEFAULT_EMBEDDING_PROVIDER, DEFAULT_EMBEDDING_MOD
 from .analyzer import AnalysisReport
 from .models import Finding
 
+logger = logging.getLogger(__name__)
+
 CREATE_CONSTRAINT = "CREATE CONSTRAINT IF NOT EXISTS FOR (f:Finding) REQUIRE f.id IS UNIQUE"
 CREATE_FILE_INDEX = "CREATE INDEX IF NOT EXISTS FOR (f:Finding) ON (f.file)"
 
@@ -68,9 +70,7 @@ def save_analysis(
     report: AnalysisReport,
     model: str,
     content_hash: str,
-    # [OPENAI-DISABLED] embedding_provider: str = "openai",
     embedding_provider: str = DEFAULT_EMBEDDING_PROVIDER,
-    # [OPENAI-DISABLED] embedding_model: str = "text-embedding-3-small",
     embedding_model: str = DEFAULT_EMBEDDING_MODEL,
     run_id: Optional[str] = None,
 ) -> dict:
@@ -101,7 +101,7 @@ def save_analysis(
         "content_hash": content_hash,
         "model": model,
     })
-    logging.info(f"Saved {len(report.findings)} findings ({len(report.dismissed)} dismissed) for {report.file}")
+    logger.info(f"Saved {len(report.findings)} findings ({len(report.dismissed)} dismissed) for {report.file}")
     return {"run_id": run_id, "saved": len(report.findings), "dismissed": len(report.dismissed)}
 
 

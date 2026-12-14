@@ -48,5 +48,5 @@ def test_each_function_becomes_a_review_unit():
 def test_evidence_is_located_even_when_cited_lines_are_off():
     units = build_units(SOURCE, extract(SOURCE, PYTHON), "pay.py")
     charge = next(u for u in units if u.symbol == "charge")
-    assert locate_evidence(charge, 1, 1, "total = amount * 2") == (2, 2)  # quote is trusted over the cited line
-    assert locate_evidence(charge, 1, 1, "os.system(user_input)") is None  # invented evidence
+    assert locate_evidence(charge, 1, 1, "total = amount * 2") == (2, 2)
+    assert locate_evidence(charge, 1, 1, "os.system(user_input)") is None

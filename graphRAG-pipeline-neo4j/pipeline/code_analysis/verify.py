@@ -8,11 +8,10 @@ from .context import ReviewUnit
 from .rules import KNOWN_CREDENTIAL
 
 CWE_FORMAT = re.compile(r"^CWE-\d{1,4}$")
-# NAME = "value" / NAME: "value" where NAME looks like a secret: hide the value
 SECRET_ASSIGNMENT = re.compile(r"""((?:password|passwd|pwd|secret|token|api_?key|private_?key|access_?key)\w*['"]?\s*[:=]\s*)(['"])[^'"\n]{4,}\2""", re.I)
 
 
-LINE_NUMBER_GUTTER = re.compile(r"^\s*\d+\s*\|\s?", re.M)   # the "  17 | " the prompt prints before each line
+LINE_NUMBER_GUTTER = re.compile(r"^\s*\d+\s*\|\s?", re.M)
 
 
 def normalize(text: str) -> str:
@@ -27,7 +26,7 @@ def locate_evidence(unit: ReviewUnit, start_line: int, end_line: int, evidence: 
     Models often get a line number off by one but quote the code correctly, so the quote
     is trusted over the numbers: first at the cited lines, then anywhere in the unit.
     None means the quote is nowhere in the code, i.e. the finding was invented."""
-    quote = normalize(LINE_NUMBER_GUTTER.sub("", evidence))  # models often copy the gutter into the quote
+    quote = normalize(LINE_NUMBER_GUTTER.sub("", evidence))
     if not quote:
         return None
     cited = [text for n, text in unit.lines if start_line <= n <= end_line]
@@ -94,7 +93,7 @@ def builds_strings(unit: ReviewUnit) -> bool:
         tree = ast.parse(textwrap.dedent(chr(10).join(text for _, text in unit.lines)))
     except SyntaxError:
         return True
-    ignored = set()  # nodes inside logging/print calls: building a log message is not building a query
+    ignored = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and _call_head(node.func) in LOG_HEADS:
             ignored |= {id(n) for arg in node.args + [k.value for k in node.keywords] for n in ast.walk(arg)}
@@ -152,7 +151,7 @@ def uses_shell(unit: ReviewUnit) -> bool:
         if any(k.arg == "shell" and not (isinstance(k.value, ast.Constant) and k.value.value is False) for k in node.keywords):
             return True
         if name.startswith("subprocess.") and node.args and isinstance(node.args[0], (ast.Name, ast.JoinedStr, ast.BinOp)):
-            return True  # a non-list command (string or variable) may be split or shell-run: keep the finding
+            return True
     return False
 
 

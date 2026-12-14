@@ -6,7 +6,8 @@ from typing import Any, Dict, List
 from ..graphdb.db import load_embedding_model, execute_graph_query, get_value_from_env
 from ..document_sources.document import Document
 
-logging.basicConfig(format='%(asctime)s - %(message)s', level='INFO')
+logger = logging.getLogger(__name__)
+
 
 CREATE_VECTOR_INDEX_QUERY = """
 CREATE VECTOR INDEX {index_name} IF NOT EXISTS FOR (n:{node_label}) ON (n.{embedding_property})
@@ -21,7 +22,7 @@ OPTIONS {{
 
 def merge_relationship_between_chunk_and_entites(graph, graph_documents_chunk_chunk_Id: list):
     batch_data = []
-    logging.info("Create HAS_ENTITY relationship between chunks and entities")
+    logger.info("Create HAS_ENTITY relationship between chunks and entities")
 
     for graph_doc_chunk_id in graph_documents_chunk_chunk_Id:
         for node in graph_doc_chunk_id['graph_doc'].nodes:
@@ -46,13 +47,13 @@ def create_chunk_embeddings(graph, chunkId_chunkDoc_list, file_name, embedding_p
     isEmbedding = get_value_from_env("IS_EMBEDDING", "True", "bool")
 
     if not isEmbedding:
-        logging.info("Embedding is disabled. Skipping embedding creation.")
+        logger.info("Embedding is disabled. Skipping embedding creation.")
         return
     
     embeddings, dimension = load_embedding_model(embedding_provider, embedding_model)
-    logging.info(f'embedding model:{embeddings} and dimesion:{dimension}')
+    logger.info(f'embedding model:{embeddings} and dimension:{dimension}')
     data_for_query = []
-    logging.info("update embedding and vector index for chunks")
+    logger.info("update embedding and vector index for chunks")
     for row in chunkId_chunkDoc_list:
         if isEmbedding:
             embeddings_arr = embeddings.embed_query(row['chunk_doc'].page_content)
@@ -62,10 +63,9 @@ def create_chunk_embeddings(graph, chunkId_chunkDoc_list, file_name, embedding_p
                 "embeddings": embeddings_arr
             })
 
-    # check if data_for_query is not empty before executing the query
     if not data_for_query:
 
-        logging.info("No data for embedding creation. Skipping embedding update.")
+        logger.info("No data for embedding creation. Skipping embedding update.")
         return
     
     query_to_create_embedding = """
@@ -79,7 +79,7 @@ def create_chunk_embeddings(graph, chunkId_chunkDoc_list, file_name, embedding_p
 
 def create_relation_between_chunks(graph, file_name: str, chunks: List[Document]) -> List[Dict[str, Any]]:
     """Ingests Chunks and links sequential metadata (PART_OF, FIRST_CHUNK, NEXT_CHUNK)."""
-    logging.info("Creating Chunk nodes and sequential relationships (FIRST_CHUNK, NEXT_CHUNK)...")
+    logger.info("Creating Chunk nodes and sequential relationships (FIRST_CHUNK, NEXT_CHUNK)...")
     
     current_chunk_id = ""
     lst_chunks_including_hash = []
@@ -128,7 +128,6 @@ def create_relation_between_chunks(graph, file_name: str, chunks: List[Document]
     if not batch_data:
         return []
 
-    # merge chunks and attach to Document
     query_create_chunks = """
     UNWIND $batch_data AS data
     MATCH (d:Document {fileName: data.f_name})
@@ -150,7 +149,6 @@ def create_relation_between_chunks(graph, file_name: str, chunks: List[Document]
     """
     execute_graph_query(graph, query_create_chunks, params={"batch_data": batch_data})
 
-    # set FIRST_CHUNK relationship
     if first_chunk_id:
         query_first_chunk = """
         MATCH (d:Document {fileName: $f_name})
@@ -159,7 +157,6 @@ def create_relation_between_chunks(graph, file_name: str, chunks: List[Document]
         """
         execute_graph_query(graph, query_first_chunk, params={"f_name": file_name, "first_chunk_id": first_chunk_id})
 
-    # connect sequential NEXT_CHUNK relationships
     if next_relationships:
         query_next_chunks = """
         UNWIND $rel_data AS rel
@@ -178,8 +175,7 @@ def create_chunk_vector_index(graph, embedding_provider, embedding_model):
         vector_index = execute_graph_query(graph, vector_index_query)
         _EMBEDDING_FUNCTION, EMBEDDING_DIMENSION = load_embedding_model(embedding_provider, embedding_model)
         if vector_index and vector_index[0].get("dim") != EMBEDDING_DIMENSION:
-            # index left over from a different embedding model (e.g. 1536-dim OpenAI): recreate at the new size
-            logging.warning(f"Chunk vector index has {vector_index[0].get('dim')} dims, need {EMBEDDING_DIMENSION}; recreating")
+            logger.warning(f"Chunk vector index has {vector_index[0].get('dim')} dims, need {EMBEDDING_DIMENSION}; recreating")
             execute_graph_query(graph, "DROP INDEX vector IF EXISTS")
             vector_index = []
         if not vector_index:
@@ -190,11 +186,11 @@ def create_chunk_vector_index(graph, embedding_provider, embedding_model):
                 embedding_dimension=EMBEDDING_DIMENSION,
             )
             execute_graph_query(graph, query)
-            logging.info(f"Index created successfully. Time taken: {time.time() - start_time:.2f} seconds")
+            logger.info(f"Index created successfully. Time taken: {time.time() - start_time:.2f} seconds")
         else:
-            logging.info(f"Index already exist,Skipping creation. Time taken: {time.time() - start_time:.2f} seconds")
+            logger.info(f"Index already exist,Skipping creation. Time taken: {time.time() - start_time:.2f} seconds")
     except Exception as e:
         if ("EquivalentSchemaRuleAlreadyExists" in str(e) or "An equivalent index already exists" in str(e)):
-            logging.info("Vector index already exists, skipping creation.")
+            logger.info("Vector index already exists, skipping creation.")
         else:
             raise

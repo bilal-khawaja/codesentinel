@@ -23,6 +23,7 @@ dependencies = [
     "tree-sitter",
     "tree-sitter-python",
     "fastembed>=0.9.0",
+    "pathspec>=1.1.1",
 ]
 
 [dependency-groups]

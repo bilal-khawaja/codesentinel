@@ -1,9 +1,8 @@
 """
-graphrag_pipeline_pydantic_ai: standalone LLM-based knowledge graph ingestion
+CodeSentinel pipeline: standalone LLM-based knowledge graph ingestion
 and retrieval pipeline over Neo4j, built on pydantic-ai (instead of
 langchain) for the LLM/embedding layer and the plain `neo4j` driver (instead
-of langchain_neo4j) for graph access. Functional 1:1 port of
-graphrag_pipeline/.
+of langchain_neo4j) for graph access.
 
 Public API:
     ingest(source_path, model, credentials, ...) -> dict
@@ -25,8 +24,6 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-# Load pipeline/.env (then a .env in the working directory) before any module reads os.environ.
-# override=False: variables already exported in the shell win.
 load_dotenv(Path(__file__).parent / ".env", override=False)
 load_dotenv(override=False)
 

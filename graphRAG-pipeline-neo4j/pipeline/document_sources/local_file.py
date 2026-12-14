@@ -4,6 +4,8 @@ import chardet
 
 from .document import Document
 
+logger = logging.getLogger(__name__)
+
 
 def detect_encoding(file_path):
     """
@@ -24,7 +26,7 @@ def detect_encoding(file_path):
 def _load_pdf(file_path) -> list:
     """Loads a PDF page-by-page using PyMuPDF directly (replacement for
     langchain_community.document_loaders.PyMuPDFLoader)."""
-    import fitz  # PyMuPDF
+    import fitz
 
     pages = []
     with fitz.open(str(file_path)) as pdf:
@@ -81,7 +83,7 @@ def load_document_content(file_path):
         return (lambda: _load_pdf(file_path)), encoding_flag
     if file_extension == ".txt":
         encoding = detect_encoding(file_path)
-        logging.info("Detected encoding for text file: %s", encoding)
+        logger.info("Detected encoding for text file: %s", encoding)
         if encoding.lower() == "utf-8":
             return (lambda: _load_unstructured_elements(file_path)), encoding_flag
         with open(file_path, encoding=encoding, errors="replace") as f:
@@ -108,9 +110,9 @@ def get_documents_from_file_by_path(file_path, file_name):
     """
     file_path = Path(file_path)
     if not file_path.exists():
-        logging.info('File %s does not exist', file_name)
+        logger.info('File %s does not exist', file_name)
         raise Exception(f'File {file_name} does not exist')
-    logging.info('file %s processing', file_name)
+    logger.info('file %s processing', file_name)
     try:
         loader_fn, encoding_flag = load_document_content(file_path)
         file_extension = file_path.suffix.lower()

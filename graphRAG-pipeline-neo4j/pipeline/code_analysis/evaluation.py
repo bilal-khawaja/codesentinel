@@ -16,7 +16,7 @@ import re
 import statistics
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import List, Optional
 
 from ..code_parsing.extractor import extract
 from ..code_parsing.language_spec import PYTHON
@@ -25,7 +25,6 @@ from .models import SEVERITY_ORDER, Finding
 from .rules import scan_source
 from ..shared.constants import DEFAULT_LLM_MODEL
 
-# first match wins; matched against category, title and cwe of a finding
 FAMILIES = [
     ("sql-injection", r"sql|cypher|cql|cwe-89\b"),
     ("command-injection", r"command|shell|os-command|subprocess|cwe-78\b"),
@@ -52,15 +51,15 @@ def family_of(finding: Finding) -> str:
 @dataclass
 class Expected:
     family: str
-    anchor: str            # text that appears on the offending line, once in the file
-    tolerance: int = 2     # lines either side that still count as the same place
+    anchor: str
+    tolerance: int = 2
 
 
 @dataclass
 class Sample:
     name: str
     source: str
-    expected: List[Expected] = field(default_factory=list)   # empty = a clean file
+    expected: List[Expected] = field(default_factory=list)
 
 
 @dataclass
@@ -68,8 +67,8 @@ class Score:
     true_positives: int = 0
     false_positives: int = 0
     false_negatives: int = 0
-    missed: List[str] = field(default_factory=list)          # expected families nobody found
-    extra: List[str] = field(default_factory=list)           # findings that matched nothing
+    missed: List[str] = field(default_factory=list)
+    extra: List[str] = field(default_factory=list)
 
     @property
     def precision(self) -> Optional[float]:
@@ -196,7 +195,6 @@ def summarize_runs(reports: List[EvalReport]) -> str:
     return " | ".join(parts)
 
 
-# --- the bundled samples ---
 
 SAMPLES_DIR = Path(__file__).resolve().parent.parent / "test_pipeline" / "code" / "samples"
 
@@ -226,7 +224,6 @@ def main() -> None:
     from ..llm_setup.llm import get_llm
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    # [OPENAI-DISABLED] parser.add_argument("--model", default="openai_gpt_4_1_mini")
     parser.add_argument("--model", default=DEFAULT_LLM_MODEL)
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--rules-only", action="store_true", help="score the rule scan without any LLM call")

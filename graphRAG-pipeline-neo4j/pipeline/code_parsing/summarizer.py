@@ -8,6 +8,8 @@ from ..shared.constants import CODE_SUMMARY_SYSTEM_PROMPT
 from .chunker import MODULE_SYMBOL
 from .extractor import CodeInfo
 
+logger = logging.getLogger(__name__)
+
 BATCH_SIZE = 8
 MAX_SNIPPET_CHARS = 3000
 
@@ -32,7 +34,7 @@ def build_summary_inputs(info: CodeInfo) -> Dict[str, str]:
     return inputs
 
 
-async def summarize_symbols(llm, inputs: Dict[str, str], max_concurrency: int = 2) -> Dict[str, str]:  # was 5; lowered for Groq free-tier TPM
+async def summarize_symbols(llm, inputs: Dict[str, str], max_concurrency: int = 2) -> Dict[str, str]:
     """One-sentence summaries for {id: code}. Batches several snippets per LLM call.
     Summaries are a bonus, so a failed batch is logged and skipped, not fatal."""
     items = list(inputs.items())
@@ -45,7 +47,7 @@ async def summarize_symbols(llm, inputs: Dict[str, str], max_concurrency: int = 
             try:
                 result = await llm.astructured(CODE_SUMMARY_SYSTEM_PROMPT, prompt, _Summaries)
             except Exception as e:
-                logging.error(f"Code summary batch failed: {e}")
+                logger.error(f"Code summary batch failed: {e}")
                 return {}
         return {s.id: s.summary.strip() for s in result.summaries if s.id in inputs}
 

@@ -44,7 +44,7 @@ def test_extract_keeps_docstrings_imports_and_calls():
     info = extract(SOURCE, PYTHON)
     symbols = {s.qualname: s for s in info.symbols}
     assert info.module_docstring == "Module doc."
-    assert info.imports == ["os|os|", "c|a|b"]  # "alias|module|name"
+    assert info.imports == ["os|os|", "c|a|b"]
     assert symbols["Child.run"].docstring == "Run it."
     assert symbols["Child.run"].calls == ["helper"]
     assert symbols["helper"].calls == ["os.path.join"]

@@ -24,7 +24,6 @@ def build_graph_documents(
     module_node = _module_node(info, file_name, summaries)
     nodes[MODULE_SYMBOL] = module_node
 
-    # Module node lives in the module chunk, or in the first chunk when there is none.
     module_chunk = next(
         (i for i, row in enumerate(chunk_list) if MODULE_SYMBOL in row["chunk_doc"].metadata["symbols"]), 0
     )
@@ -39,7 +38,6 @@ def build_graph_documents(
                 continue
             symbol = by_qualname[qualname]
             doc_nodes.append(nodes[qualname])
-            # a symbol split over several chunks gets its DEFINES edge from the chunk it starts in
             if meta["start_line"] <= symbol.start_line <= meta["end_line"]:
                 owner = nodes[symbol.parent] if symbol.parent else module_node
                 relationships.append(GraphRelationship(owner, nodes[qualname], "DEFINES"))

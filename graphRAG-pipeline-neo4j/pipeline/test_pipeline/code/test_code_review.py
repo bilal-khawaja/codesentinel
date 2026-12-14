@@ -27,8 +27,8 @@ SAMPLES = Path(__file__).resolve().parent / "samples"
 load_dotenv(Path(__file__).resolve().parents[2] / ".env", override=False)
 MODEL = DEFAULT_LLM_MODEL
 
-MIN_RECALL = 0.8          # of the 10 planted problems
-MAX_CLEAN_FINDINGS = 8    # on the clean file; measured 0-7 doubtful findings
+MIN_RECALL = 0.8
+MAX_CLEAN_FINDINGS = 8
 
 
 def review(name):

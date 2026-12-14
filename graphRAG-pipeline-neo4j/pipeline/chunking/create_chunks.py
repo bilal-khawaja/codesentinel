@@ -6,10 +6,10 @@ import tiktoken
 from ..graphdb.db import get_value_from_env
 from ..document_sources.document import Document
 
-logging.basicConfig(format="%(asctime)s - %(message)s", level="INFO")
+logger = logging.getLogger(__name__)
 
 
-# tiktoken encoding used to size chunks (cl100k_base); independent of the embedding model.
+
 CHUNK_TOKENIZER_MODEL = "text-embedding-3-small"
 
 
@@ -29,7 +29,7 @@ class _TokenTextSplitter:
         try:
             self.encoding = tiktoken.encoding_for_model(model_name)
         except KeyError:
-            logging.warning("Unknown tokenizer model '%s'; using cl100k_base", model_name)
+            logger.warning("Unknown tokenizer model '%s'; using cl100k_base", model_name)
             self.encoding = tiktoken.get_encoding("cl100k_base")
 
     def split_text(self, text: str):
@@ -68,12 +68,11 @@ class CreateChunksofDocument:
         email: str = None,
         embedding_model: str = "text-embedding-3-small",
     ):
-        logging.info("Split file into smaller chunks")
+        logger.info("Split file into smaller chunks")
         text_splitter = _TokenTextSplitter(
             chunk_size=token_chunk_size,
             chunk_overlap=chunk_overlap,
-            # [OPENAI-DISABLED] model_name=embedding_model,
-            model_name=CHUNK_TOKENIZER_MODEL,  # tiktoken name for chunk sizing only; not an API call
+            model_name=CHUNK_TOKENIZER_MODEL,
         )
         max_token_chunk_size = get_value_from_env("MAX_TOKEN_CHUNK_SIZE", 10000, "int")
         chunk_to_be_created = int(max_token_chunk_size / token_chunk_size)
@@ -93,21 +92,21 @@ class CreateChunksofDocument:
                     updated_metadata = dict(chunk.metadata)
                     updated_metadata['page_number'] = page_number
                     clean_content = re.sub(r'\s+', ' ', chunk.page_content).strip()
-                    if clean_content:  # Only add chunk if it has non-whitespace content
+                    if clean_content:
                         chunks.append(Document(page_content=clean_content, metadata=updated_metadata))
 
         else:
-            logging.info("No page metadata found, proceeding with standard document chunking")
+            logger.info("No page metadata found, proceeding with standard document chunking")
             raw_chunks = text_splitter.split_documents(self.pages)
             for chunk in raw_chunks:
                     clean_content = re.sub(r"\s+", " ", chunk.page_content).strip()
                     if clean_content:
                         chunks.append(Document(page_content=clean_content, metadata=dict(chunk.metadata)))
 
-        logging.info("Total chunks created: %d", len(chunks))
+        logger.info("Total chunks created: %d", len(chunks))
 
         if not is_neo4j_user and len(chunks) > chunk_to_be_created:
             chunks = chunks[:chunk_to_be_created]
-            logging.info('Non Neo4j user - limiting chunks to %d', chunk_to_be_created)
+            logger.info('Non Neo4j user - limiting chunks to %d', chunk_to_be_created)
 
         return chunks

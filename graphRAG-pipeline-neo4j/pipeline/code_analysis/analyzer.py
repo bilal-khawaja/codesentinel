@@ -14,7 +14,8 @@ from .reviewer import DismissedFinding, review_unit
 from .rules import scan_source
 from .verify import redact
 
-# Called with the unit to review, returns where it sits in the call graph (None = no graph).
+logger = logging.getLogger(__name__)
+
 ContextProvider = Callable[[ReviewUnit], SymbolContext]
 
 
@@ -24,7 +25,7 @@ class _SummaryText(BaseModel):
 
 @dataclass
 class FileSummary:
-    risk_level: str   # highest severity among the findings, or "none"
+    risk_level: str
     text: str
 
 
@@ -32,12 +33,12 @@ class FileSummary:
 class AnalysisReport:
     file: str
     findings: List[Finding] = field(default_factory=list)
-    dismissed: List[DismissedFinding] = field(default_factory=list)  # rule findings the LLM judged false positives
-    reviewed: List[str] = field(default_factory=list)                # units sent to the LLM
-    dropped: List[str] = field(default_factory=list)                 # LLM findings that failed verification
+    dismissed: List[DismissedFinding] = field(default_factory=list)
+    reviewed: List[str] = field(default_factory=list)
+    dropped: List[str] = field(default_factory=list)
     errors: List[str] = field(default_factory=list)
     summary: Optional[FileSummary] = None
-    llm_metrics: Optional[dict] = None                               # time, tokens, cost of this file's LLM calls
+    llm_metrics: Optional[dict] = None
 
 
 async def analyze_file(
@@ -46,7 +47,7 @@ async def analyze_file(
     file_name: str,
     info: CodeInfo,
     get_context: Optional[ContextProvider] = None,
-    max_concurrency: int = 2,  # was 5; lowered for Groq free-tier TPM
+    max_concurrency: int = 2,
     review_all: bool = True,
 ) -> AnalysisReport:
     """Rules first (free and exact), then the LLM reviews the code, confirming or dismissing
@@ -57,7 +58,6 @@ async def analyze_file(
     rule_findings = scan_source(source, file_name, info)
 
     if any(f.rule_id == "syntax-error" for f in rule_findings):
-        # the file does not parse, so its structure is unreliable: report that and stop
         report.findings = rule_findings
         report.errors.append("syntax error: skipped LLM review")
         report.summary = await summarize_findings(llm, file_name, report.findings, 0)
@@ -86,7 +86,6 @@ async def analyze_file(
             report.errors.append(f"{result.unit.symbol or '<module>'}: {result.error}")
         reviewed_ids |= {f.id for f in unit_findings[id(result.unit)]}
 
-    # rule findings in code that was not sent to the LLM stay as they are
     report.findings += [f for f in rule_findings if f.id not in reviewed_ids]
     report.findings = sorted({f.id: f for f in report.findings}.values(), key=lambda f: (f.start_line, f.id))
 
@@ -118,7 +117,7 @@ async def summarize_findings(llm, file_name: str, findings: List[Finding], revie
         )
         return FileSummary(level, redact(output.summary.strip()))
     except Exception as e:
-        logging.error(f"File summary failed for {file_name}: {e}")
+        logger.error(f"File summary failed for {file_name}: {e}")
         counts = {s: sum(1 for f in findings if f.severity == s) for s in SEVERITY_ORDER}
         return FileSummary(level, f"{len(findings)} findings in {file_name} (" +
                            ", ".join(f"{n} {s}" for s, n in counts.items() if n) + ").")

@@ -39,7 +39,7 @@ def test_provider_name_is_case_insensitive():
 
 
 @pytest.mark.parametrize("provider,model", [
-    ("openai", "text-embedding-3-small"),     # the old provider must not silently come back
+    ("openai", "text-embedding-3-small"),
     ("local", "text-embedding-3-small"),
     ("local", "not-a-model"),
     ("nope", DEFAULT_EMBEDDING_MODEL),

@@ -2,13 +2,15 @@ import logging
 
 from .resolver import resolve_links
 
+logger = logging.getLogger(__name__)
+
 LINK_EDGE_TYPES = ["CALLS", "USES", "INHERITS", "IMPORTS"]
 
 READ_ENTITIES_QUERY = """
 MATCH (e:__Entity__ {sourceType: 'code'})
 RETURN e.id AS id, e.type AS type, e.file AS file, e.qualname AS qualname, e.parent AS parent,
        e.name AS name, e.bases AS bases, e.calls AS calls, e.refs AS refs,
-       e.locals AS locals, e.imports AS imports
+       e.locals AS locals, e.imports AS imports, e.scope AS scope
 """
 
 DELETE_EDGES_QUERY = """
@@ -36,5 +38,5 @@ def link_code_references(graph) -> int:
     if edges:
         rows = [{"source": source, "type": kind, "target": target} for source, kind, target in sorted(edges)]
         graph.query(WRITE_EDGES_QUERY, {"edges": rows})
-    logging.info(f"Linked {len(edges)} code references")
+    logger.info(f"Linked {len(edges)} code references")
     return len(edges)

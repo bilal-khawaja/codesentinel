@@ -34,6 +34,8 @@ from ..code_analysis.analyzer import analyze_file
 from ..code_analysis.context import ReviewUnit, SymbolContext, build_units, fetch_symbol_context
 from ..code_analysis.store import save_analysis
 
+logger = logging.getLogger(__name__)
+
 
 def _hash_pages(pages) -> str:
     return hashlib.sha1("".join(p.page_content for p in pages).encode("utf-8")).hexdigest()
@@ -54,14 +56,14 @@ async def _resolve_existing_document_async(file_name: str, content_hash: str, cr
             return "new"
         if existing_hash == content_hash:
             return "unchanged"
-        logging.info(f"'{file_name}' content changed — deleting stale content before re-ingest.")
+        logger.info(f"'{file_name}' content changed — deleting stale content before re-ingest.")
         dao.delete_stale_document_content(file_name)
         return "changed"
 
     return await asyncio.to_thread(_check)
 
 def _skipped_result(file_name) -> dict:
-    logging.info(f"Skipping ingest: '{file_name}' content is unchanged since last ingest.")
+    logger.info(f"Skipping ingest: '{file_name}' content is unchanged since last ingest.")
     return {"fileName": file_name, "status": "skipped", "reason": "unchanged_content"}
 
 
@@ -74,9 +76,7 @@ async def ingest(
     chunks_to_combine: int = 5,
     token_chunk_size: int = 500,
     chunk_overlap: int = 20,
-    # [OPENAI-DISABLED] embedding_provider: str = "openai",
     embedding_provider: str = DEFAULT_EMBEDDING_PROVIDER,
-    # [OPENAI-DISABLED] embedding_model: str = "text-embedding-3-small",
     embedding_model: str = DEFAULT_EMBEDDING_MODEL,
     rebuild_communities: bool = True,
     summarize_code: bool = True,
@@ -84,6 +84,8 @@ async def ingest(
     analyze: bool = True,
     review_model: str = None,
     review_all: bool = True,
+    name_prefix: str = None,
+    defer_finalize: bool = False,
 ) -> dict:
     """Load a local file, extract a graph via LLM, and write it into Neo4j.
     Source code files (see code_parsing/language_spec.py) skip the LLM extraction and are
@@ -94,10 +96,16 @@ async def ingest(
     review_model picks the reviewing LLM (default: model), review_all=False limits LLM review to risky units.
     A code file that was ingested but never analyzed is analyzed even though ingest itself is skipped.
     An analysis failure is reported in the result's "analysis" block and never fails the ingest.
-    If the file exists but its content changed, the old chunks/entities are replaced."""
+    If the file exists but its content changed, the old chunks/entities are replaced.
+    name_prefix ("owner/repo") is put in front of the stored file name so same-named files of different repos
+    do not collide. defer_finalize=True stores only this file (parse, chunk, embed, write, content hash) and skips
+    the whole-graph steps: call linking, indexes, entity embeddings, communities, and the analysis (it needs the
+    links). The caller then runs finalize_graph() once after the last file and analyzes afterwards."""
     file_name = source_path.split("/")[-1].split("\\")[-1]
-    if root_dir:  # root-relative name keeps same-named files in different folders apart
+    if root_dir:
         file_name = Path(source_path).resolve().relative_to(Path(root_dir).resolve()).as_posix()
+    if name_prefix:
+        file_name = f"{name_prefix.strip('/')}/{file_name}"
     content_hash = _hash_file(source_path)
 
     spec = get_spec_for_path(source_path)
@@ -105,7 +113,7 @@ async def ingest(
         return await _ingest_code(
             source_path, file_name, spec, content_hash, model, credentials,
             embedding_provider, embedding_model, rebuild_communities, summarize_code,
-            analyze, review_model or model, review_all,
+            analyze and not defer_finalize, review_model or model, review_all, defer_finalize,
         )
 
     file_name, pages, _ = await asyncio.to_thread(get_documents_from_file_by_path, source_path, file_name)
@@ -114,12 +122,12 @@ async def ingest(
 
     status = await _resolve_existing_document_async(file_name, content_hash, credentials)
     if status == "unchanged":
-            return _skipped_result(file_name)
+        return _skipped_result(file_name)
 
     return await _ingest_pages(
         file_name, pages, content_hash, model, credentials, allowed_nodes, allowed_relationships,
         chunks_to_combine, token_chunk_size, chunk_overlap, embedding_provider, embedding_model,
-        rebuild_communities
+        rebuild_communities, defer_finalize,
     )
 
 
@@ -136,7 +144,8 @@ async def _ingest_pages(
     chunk_overlap,
     embedding_provider,
     embedding_model,
-    rebuild_communities: bool = True
+    rebuild_communities: bool = True,
+    defer_finalize: bool = False,
 ) -> dict:
     graph = create_graph_database_connection(credentials)
     graphDb_data_Access = graphDBdataAccess(graph)
@@ -145,11 +154,9 @@ async def _ingest_pages(
     obj_source_node.model = model
     await asyncio.to_thread(graphDb_data_Access.create_source_node, obj_source_node)
 
-    # Clean text content
     for page in pages:
         page.page_content = page.page_content.replace('"', '').replace("'", '').replace('\n', ' ')
 
-    #Chunking & Chunk Relationship Creation
     chunks = CreateChunksofDocument(pages).split_file_into_chunks(
         token_chunk_size, chunk_overlap, embedding_model=embedding_model
     )
@@ -157,7 +164,6 @@ async def _ingest_pages(
         create_relation_between_chunks, graph, file_name, chunks
     )
 
-    # Concurrent Execution: Chunk Embeddings & Async LLM Graph Extraction
     chunk_emb_task = asyncio.to_thread(
         create_chunk_embeddings, graph, chunkId_chunkDoc_list, file_name, embedding_provider, embedding_model
     )
@@ -165,12 +171,12 @@ async def _ingest_pages(
         model, chunkId_chunkDoc_list, allowed_nodes, allowed_relationships, chunks_to_combine
     )
 
-    # Run embedding creation and LLM extraction concurrently
     _, (graph_documents, token_usage) = await asyncio.gather(chunk_emb_task, llm_extract_task)
 
     return await _finalize(
         graph, graphDb_data_Access, credentials, file_name, content_hash, graph_documents,
         chunkId_chunkDoc_list, model, embedding_provider, embedding_model, rebuild_communities, token_usage,
+        defer_finalize=defer_finalize,
     )
 
 
@@ -188,10 +194,10 @@ async def _ingest_code(
     analyze=False,
     review_model=None,
     review_all=True,
+    defer_finalize=False,
 ) -> dict:
     """Source code path: tree-sitter chunks and graph instead of text cleaning,
     token chunking and LLM entity extraction. Whitespace is kept as is."""
-    # Cheapest check first: an unchanged file is skipped before it is read, parsed or chunked.
     status = await _resolve_existing_document_async(file_name, content_hash, credentials)
     if status == "unchanged":
         result = _skipped_result(file_name)
@@ -231,11 +237,10 @@ async def _ingest_code(
     result = await _finalize(
         graph, graphDb_data_Access, credentials, file_name, content_hash, graph_documents,
         chunkId_chunkDoc_list, model, embedding_provider, embedding_model, rebuild_communities, token_usage,
-        link_code=True,
+        link_code=True, defer_finalize=defer_finalize,
     )
     result["llmMetrics"] = llm.metrics.summary() if llm else None
     if analyze:
-        # after _finalize: the ingest is already stored, and the link step has run so call context exists
         result["analysis"] = await _run_analysis(
             graph, source, file_name, info, content_hash, review_model, review_all,
             embedding_provider, embedding_model,
@@ -264,7 +269,7 @@ async def _analyze_if_stale(
             source = f.read()
         info = extract(source, spec)
     except Exception as e:
-        logging.error(f"Analysis setup failed for {file_name}: {e}")
+        logger.error(f"Analysis setup failed for {file_name}: {e}")
         return {"status": "failed", "error": str(e)}
     return await _run_analysis(
         graph, source, file_name, info, content_hash, review_model, review_all, embedding_provider, embedding_model,
@@ -278,7 +283,6 @@ async def _run_analysis(
     try:
         review_llm, _, _ = get_llm(review_model)
         units = build_units(source, info, file_name)
-        # graph lookups are blocking: fetch every unit's context in a worker thread, once
         contexts = await asyncio.to_thread(_fetch_contexts, graph, units)
         report = await analyze_file(
             review_llm, source, file_name, info,
@@ -286,10 +290,11 @@ async def _run_analysis(
             review_all=review_all,
         )
         saved = await asyncio.to_thread(
-            save_analysis, graph, report, review_model, content_hash, embedding_provider, embedding_model,
+            save_analysis, graph, report, review_model, _reviewed_hash(report, content_hash),
+            embedding_provider, embedding_model,
         )
     except Exception as e:
-        logging.error(f"Analysis failed for {file_name}: {e}")
+        logger.error(f"Analysis failed for {file_name}: {e}")
         return {"status": "failed", "error": str(e)}
     return {
         "status": "ok" if not report.errors else "partial",
@@ -298,10 +303,19 @@ async def _run_analysis(
         "riskLevel": report.summary.risk_level if report.summary else "none",
         "reviewedUnits": len(report.reviewed),
         "droppedFindings": len(report.dropped),
+        "items": [
+            f.model_dump(include={"id", "severity", "file", "start_line", "title", "fix"}) for f in report.findings
+        ],
         "errors": report.errors,
         "reviewModel": review_model,
         "reviewMetrics": report.llm_metrics,
     }
+
+
+def _reviewed_hash(report, content_hash: str) -> str:
+    """Empty when an LLM call failed, so the next run reviews the file again. A syntax error is final."""
+    failed = [e for e in report.errors if not e.startswith("syntax error")]
+    return "" if failed else content_hash
 
 
 def _unit_key(unit: ReviewUnit):
@@ -312,12 +326,43 @@ def _fetch_contexts(graph, units) -> dict:
     contexts = {}
     for unit in units:
         if unit.symbol is None:
-            continue  # module-level code has no call-graph neighbours
+            continue
         try:
             contexts[_unit_key(unit)] = fetch_symbol_context(graph, f"{unit.file}::{unit.symbol}", unit.decorated)
         except Exception as e:
-            logging.warning(f"No graph context for {unit.file}::{unit.symbol}: {e}")
+            logger.warning(f"No graph context for {unit.file}::{unit.symbol}: {e}")
     return contexts
+
+
+async def finalize_graph(
+    credentials: Neo4jCredentials,
+    model: str,
+    embedding_provider: str = DEFAULT_EMBEDDING_PROVIDER,
+    embedding_model: str = DEFAULT_EMBEDDING_MODEL,
+    rebuild_communities: bool = True,
+    link_code: bool = True,
+    graph=None,
+) -> None:
+    """The whole-graph steps of an ingest: link code references, vector/fulltext indexes, entity embeddings and
+    (optionally) communities. ingest() runs it after every file; with defer_finalize=True the caller runs it once
+    after the last file. Idempotent, so a repeat call only redoes the work."""
+    graph = graph or create_graph_database_connection(credentials)
+    if link_code:
+        await asyncio.to_thread(link_code_references, graph)
+
+    post_processing_tasks = [
+        asyncio.to_thread(create_chunk_vector_index, graph, embedding_provider, embedding_model),
+        asyncio.to_thread(create_vector_fulltext_indexes, credentials, embedding_provider, embedding_model),
+        asyncio.to_thread(create_entity_embedding, graph, embedding_provider, embedding_model),
+    ]
+    await asyncio.gather(*post_processing_tasks)
+
+    if rebuild_communities:
+        await asyncio.to_thread(
+            create_communities,
+            credentials.uri, credentials.userName, credentials.password, credentials.database,
+            model=model, embedding_provider=embedding_provider, embedding_model=embedding_model,
+        )
 
 
 async def _finalize(
@@ -334,41 +379,25 @@ async def _finalize(
     rebuild_communities,
     token_usage,
     link_code=False,
+    defer_finalize=False,
 ) -> dict:
-    """Shared tail of every ingest path: write the graph, link chunks to entities,
-    build indexes and embeddings, optionally rebuild communities, store the content hash."""
-    # Process and Save Graph Documents
+    """Shared tail of every ingest path: write the graph, link chunks to entities, then (unless deferred) run
+    finalize_graph, and store the content hash last so a failed finalize makes the next run retry the file.
+    Deferred: the hash is stored right after the write; the caller owes one finalize_graph() call."""
     graph_documents = handle_backticks_nodes_relationship_id_type(graph_documents)
     await asyncio.to_thread(save_graphDocuments_in_neo4j, graph, graph_documents)
 
-    # Link Chunks to Extracted Entities
     chunks_and_graphDocuments_list = get_chunk_and_graphDocument(graph_documents, chunkId_chunkDoc_list)
     await asyncio.to_thread(merge_relationship_between_chunk_and_entites, graph, chunks_and_graphDocuments_list)
 
-    # Code only: turn stored calls/bases/imports into edges (needs all files ingested so far)
-    if link_code:
-        await asyncio.to_thread(link_code_references, graph)
-
-    # Post-Processing Tasks Run Concurrently
-    post_processing_tasks = [
-        asyncio.to_thread(create_chunk_vector_index, graph, embedding_provider, embedding_model),
-        asyncio.to_thread(create_vector_fulltext_indexes, credentials, embedding_provider, embedding_model),
-        asyncio.to_thread(create_entity_embedding, graph, embedding_provider, embedding_model),
-    ]
-    await asyncio.gather(*post_processing_tasks)
-
-    # Incremental LightRAG Optimization: Optional / Background Community Re-building
-    if rebuild_communities:
-        await asyncio.to_thread(
-            create_communities,
-            credentials.uri, credentials.userName, credentials.password, credentials.database,
-            model=model, embedding_provider=embedding_provider, embedding_model=embedding_model,
+    if not defer_finalize:
+        await finalize_graph(
+            credentials, model, embedding_provider, embedding_model, rebuild_communities, link_code, graph,
         )
 
-    # Set Document Hash
     await asyncio.to_thread(graphDb_data_Access.set_document_content_hash, file_name, content_hash)
 
-    logging.info(f"Ingest complete for {file_name}, token usage: {token_usage}")
+    logger.info(f"Ingest complete for {file_name}, token usage: {token_usage}")
     return {
         "fileName": file_name,
         "totalChunks": len(chunkId_chunkDoc_list),
@@ -376,6 +405,15 @@ async def _finalize(
         "relationshipCount": sum(len(gd.relationships) for gd in graph_documents),
         "tokenUsage": token_usage,
     }
+
+
+def _url_document_name(url: str) -> str:
+    """The whole URL (without #fragment) names the document: the last path segment alone
+    collides across sites, and one page's re-ingest would delete the other's chunks."""
+    name = url.split("#")[0].strip()
+    if len(name) > 255:
+        name = f"{name[:214]}~{hashlib.sha1(name.encode('utf-8')).hexdigest()}"
+    return name
 
 
 async def ingest_from_url(
@@ -387,9 +425,7 @@ async def ingest_from_url(
     chunks_to_combine: int = 5,
     token_chunk_size: int = 500,
     chunk_overlap: int = 20,
-    # [OPENAI-DISABLED] embedding_provider: str = "openai",
     embedding_provider: str = DEFAULT_EMBEDDING_PROVIDER,
-    # [OPENAI-DISABLED] embedding_model: str = "text-embedding-3-small",
     embedding_model: str = DEFAULT_EMBEDDING_MODEL,
     rebuild_communities: bool = True,
 ) -> dict:
@@ -397,12 +433,8 @@ async def ingest_from_url(
     If this exact content was already ingested, this is a no-op. If the content
     changed, the old chunks/entities are replaced."""
     
-    # Extract filename from URL
-    file_name = source_url.split('/')[-1].strip()
-    if not file_name or len(file_name) > 255:
-        file_name = "webpage"
-    
-    # Fetch web page content
+    file_name = _url_document_name(source_url)
+
     pages = await asyncio.to_thread(get_documents_from_web_page, source_url)
     
     if not pages:
@@ -410,7 +442,6 @@ async def ingest_from_url(
     
     content_hash = _hash_pages(pages)
     
-    # Check if already ingested
     status = await _resolve_existing_document_async(file_name, content_hash, credentials)
     if status == "unchanged":
         return _skipped_result(file_name)
@@ -432,9 +463,7 @@ async def ingest_from_wikipedia(
     chunks_to_combine: int = 5,
     token_chunk_size: int = 500,
     chunk_overlap: int = 20,
-    # [OPENAI-DISABLED] embedding_provider: str = "openai",
     embedding_provider: str = DEFAULT_EMBEDDING_PROVIDER,
-    # [OPENAI-DISABLED] embedding_model: str = "text-embedding-3-small",
     embedding_model: str = DEFAULT_EMBEDDING_MODEL,
     rebuild_communities: bool = True,
 ) -> dict:
@@ -442,17 +471,14 @@ async def ingest_from_wikipedia(
     If this exact content was already ingested, this is a no-op. If the content
     changed, the old chunks/entities are replaced."""
     
-    # Fetch Wikipedia content (returns tuple: file_name, pages)
     wiki_file_name, pages = await asyncio.to_thread(get_documents_from_wikipedia, query, language)
     
     if not pages:
         raise ValueError(f"No content extracted from Wikipedia query: {query}")
     
-    # Use query as filename with wikipedia prefix
     file_name = f"wikipedia_{query.replace(' ', '_')}"
     content_hash = _hash_pages(pages)
     
-    # Check if already ingested
     status = await _resolve_existing_document_async(file_name, content_hash, credentials)
     if status == "unchanged":
         return _skipped_result(file_name)

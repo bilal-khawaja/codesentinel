@@ -6,7 +6,7 @@ from pydantic import BaseModel
 Kind = Literal["vulnerability", "bug"]
 Severity = Literal["critical", "high", "medium", "low", "info"]
 Confidence = Literal["high", "medium", "low"]
-Detector = Literal["rule", "llm", "rule+llm"]  # rule+llm: found by a rule, confirmed and explained by the LLM
+Detector = Literal["rule", "llm", "rule+llm"]
 
 SEVERITY_ORDER = ["critical", "high", "medium", "low", "info"]
 
@@ -16,19 +16,19 @@ class Finding(BaseModel):
     both produce this, so everything downstream (storage, retrieval) handles one shape."""
     id: str
     kind: Kind
-    category: str                 # e.g. "sql-injection", "syntax-error"
-    cwe: Optional[str] = None     # e.g. "CWE-89"
+    category: str
+    cwe: Optional[str] = None
     severity: Severity
     confidence: Confidence
     title: str
     explanation: str
-    scenario: str                 # how it is exploited or how it fails at runtime
+    scenario: str
     fix: str
     file: str
-    symbol: Optional[str] = None  # qualname of the function/class it is in, None = module level
+    symbol: Optional[str] = None
     start_line: int
     end_line: int
-    evidence: str                 # the offending line (secrets are masked)
+    evidence: str
     detector: Detector
     rule_id: Optional[str] = None
 

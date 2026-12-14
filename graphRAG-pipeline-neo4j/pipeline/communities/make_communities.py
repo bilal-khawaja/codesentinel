@@ -5,13 +5,14 @@ from ..llm_setup.llm import get_llm
 from ..graphdb.db import get_value_from_env, load_embedding_model
 from ..shared.constants import CODE_COMMUNITY_SYSTEM_TEMPLATE, CODE_COMMUNITY_TEMPLATE, DEFAULT_LLM_MODEL
 
+logger = logging.getLogger(__name__)
+
 COMMUNITY_PROJECTION_NAME = "communities"
 NODE_PROJECTION = "!Chunk&!Document&!__Community__&!Finding"
 NODE_PROJECTION_ENTITY = "__Entity__"
 MAX_WORKERS = 3
 MAX_COMMUNITY_LEVELS = 3
 MIN_COMMUNITY_SIZE = 1
-# [OPENAI-DISABLED] COMMUNITY_CREATION_DEFAULT_MODEL = "openai_gpt_4_1_mini"
 COMMUNITY_CREATION_DEFAULT_MODEL = DEFAULT_LLM_MODEL
 MIN_ENTITIES_FOR_COMMUNITY_DETECTION = 5
 
@@ -201,10 +202,10 @@ def get_gds_driver(uri, username, password, database):
             auth=(username, password),
             database=database
         )
-        logging.info("Successfully created GDS driver.")
+        logger.info("Successfully created GDS driver.")
         return gds
     except Exception as e:
-        logging.error(f"Failed to create GDS driver: {e}")
+        logger.error(f"Failed to create GDS driver: {e}")
         raise
 
 
@@ -214,24 +215,24 @@ def create_community_graph_projection(gds, project_name=COMMUNITY_PROJECTION_NAM
         project_exists = existing_projects["graphName"].str.contains(project_name, regex=False).any()
 
         if project_exists:
-            logging.info(f"Projection '{project_name}' already exists. Dropping it.")
+            logger.info(f"Projection '{project_name}' already exists. Dropping it.")
             gds.graph.drop(project_name)
 
-        logging.info(f"Creating new graph project '{project_name}'.")
+        logger.info(f"Creating new graph project '{project_name}'.")
         projection_query = CREATE_COMMUNITY_GRAPH_PROJECTION.format(node_projection=node_projection, project_name=project_name)
         graph_projection_result = gds.run_cypher(projection_query)
         projection_result = graph_projection_result.to_dict(orient="records")[0]
-        logging.info(f"Graph projection '{projection_result['graph_name']}' created successfully with {projection_result['nodes']} nodes and {projection_result['rels']} relationships.")
+        logger.info(f"Graph projection '{projection_result['graph_name']}' created successfully with {projection_result['nodes']} nodes and {projection_result['rels']} relationships.")
         graph_project = gds.graph.get(projection_result['graph_name'])
         return graph_project
     except Exception as e:
-        logging.error(f"Failed to create community graph project: {e}")
+        logger.error(f"Failed to create community graph project: {e}")
         raise
 
 
 def write_communities(gds, graph_project, project_name=COMMUNITY_PROJECTION_NAME):
     try:
-        logging.info(f"Writing communities to the graph project '{project_name}'.")
+        logger.info(f"Writing communities to the graph project '{project_name}'.")
         gds.leiden.write(
             graph_project,
             writeProperty=project_name,
@@ -240,10 +241,10 @@ def write_communities(gds, graph_project, project_name=COMMUNITY_PROJECTION_NAME
             maxLevels=MAX_COMMUNITY_LEVELS,
             minCommunitySize=MIN_COMMUNITY_SIZE,
         )
-        logging.info("Communities written successfully.")
+        logger.info("Communities written successfully.")
         return True
     except Exception as e:
-        logging.error(f"Failed to write communities: {e}")
+        logger.error(f"Failed to write communities: {e}")
         return False
 
 
@@ -273,7 +274,7 @@ def get_community_chain(llm, is_parent=False, is_code=False, community_template=
             system_template = PARENT_COMMUNITY_SYSTEM_TEMPLATE
         return _CommunityChain(llm, system_template, community_template)
     except Exception as e:
-        logging.error(f"Failed to create community chain: {e}")
+        logger.error(f"Failed to create community chain: {e}")
         raise
 
 
@@ -295,7 +296,7 @@ def prepare_string(community_data):
             relationships_description += f"({start_node})-[:{relationship_type}]->({end_node}){relationship_description}\n"
         return nodes_description + "\n" + relationships_description
     except Exception as e:
-        logging.error(f"Failed to prepare string from community data: {e}")
+        logger.error(f"Failed to prepare string from community data: {e}")
         raise
 
 
@@ -314,10 +315,10 @@ def process_community_info(community, chain, is_parent=False):
                 title = line.split(":", 1)[-1].strip()
             elif line.lower().startswith("summary"):
                 summary = line.split(":", 1)[-1].strip()
-        logging.info(f"Community Title : {title}")
+        logger.info(f"Community Title : {title}")
         return {"community": community['communityId'], "title": title, "summary": summary}
     except Exception as e:
-        logging.error(f"Failed to process community {community.get('communityId', 'unknown')}: {e}")
+        logger.error(f"Failed to process community {community.get('communityId', 'unknown')}: {e}")
         return None
 
 
@@ -330,15 +331,15 @@ def create_community_summaries(gds, model, email, uri):
 
         summaries = []
         communities = community_info_list.to_dict(orient="records")
-        logging.info("Creating summaries for %d level-0 communities.", len(communities))
+        logger.info("Creating summaries for %d level-0 communities.", len(communities))
         for completed, community in enumerate(communities, 1):
             is_code = any(node.get("sourceType") == "code" for node in community["nodes"])
             result = process_community_info(community, code_community_chain if is_code else community_chain)
             if result:
                 summaries.append(result)
             else:
-                logging.error("community summary could not be processed.")
-            logging.info("Level-0 community summaries completed: %d/%d", completed, len(communities))
+                logger.error("community summary could not be processed.")
+            logger.info("Level-0 community summaries completed: %d/%d", completed, len(communities))
 
         gds.run_cypher(STORE_COMMUNITY_SUMMARIES, params={"data": summaries})
 
@@ -347,31 +348,31 @@ def create_community_summaries(gds, model, email, uri):
 
         parent_summaries = []
         parent_communities = parent_community_info.to_dict(orient="records")
-        logging.info("Creating summaries for %d parent communities.", len(parent_communities))
+        logger.info("Creating summaries for %d parent communities.", len(parent_communities))
         for completed, community in enumerate(parent_communities, 1):
             result = process_community_info(community, parent_community_chain, is_parent=True)
             if result:
                 parent_summaries.append(result)
             else:
-                logging.error("parent community summary could not be processed.")
-            logging.info("Parent community summaries completed: %d/%d", completed, len(parent_communities))
+                logger.error("parent community summary could not be processed.")
+            logger.info("Parent community summaries completed: %d/%d", completed, len(parent_communities))
 
         gds.run_cypher(STORE_COMMUNITY_SUMMARIES, params={"data": parent_summaries})
 
     except Exception as e:
-        logging.error(f"Failed to create community summaries: {e}")
+        logger.error(f"Failed to create community summaries: {e}")
         raise
 
 
 def create_community_embeddings(gds, embedding_provider, embedding_model):
     try:
         embeddings, dimension = load_embedding_model(embedding_provider, embedding_model)
-        logging.info(f"Embedding model '{embedding_model}' loaded successfully.")
+        logger.info(f"Embedding model '{embedding_model}' loaded successfully.")
 
-        logging.info("Fetching community details.")
+        logger.info("Fetching community details.")
         rows = gds.run_cypher(GET_COMMUNITY_DETAILS)
         rows = rows[['communityId', 'text']].to_dict(orient='records')
-        logging.info(f"Fetched {len(rows)} communities.")
+        logger.info(f"Fetched {len(rows)} communities.")
 
         batch_size = 100
         for i in range(0, len(rows), batch_size):
@@ -380,19 +381,19 @@ def create_community_embeddings(gds, embedding_provider, embedding_model):
                 try:
                     row['embedding'] = embeddings.embed_query(row['text'])
                 except Exception as e:
-                    logging.error(f"Failed to embed text for community ID {row['communityId']}: {e}")
+                    logger.error(f"Failed to embed text for community ID {row['communityId']}: {e}")
                     row['embedding'] = None
 
             try:
-                logging.info("Writing embeddings to the database.")
+                logger.info("Writing embeddings to the database.")
                 gds.run_cypher(WRITE_COMMUNITY_EMBEDDINGS, params={'rows': batch_rows})
-                logging.info("Embeddings written successfully.")
+                logger.info("Embeddings written successfully.")
             except Exception as e:
-                logging.error(f"Failed to write embeddings to the database: {e}")
+                logger.error(f"Failed to write embeddings to the database: {e}")
                 continue
         return dimension
     except Exception as e:
-        logging.error(f"An error occurred during the community embedding process: {e}")
+        logger.error(f"An error occurred during the community embedding process: {e}")
 
 
 def create_vector_index(gds, index_type, embedding_dimension=None):
@@ -412,17 +413,16 @@ def create_vector_index(gds, index_type, embedding_dimension=None):
             embedding_dimension=embedding_dimension if embedding_dimension else COMMUNITY_VECTOR_EMBEDDING_DIMENSION
         )
     else:
-        logging.error(f"Invalid index type provided: {index_type}")
+        logger.error(f"Invalid index type provided: {index_type}")
         return
 
     try:
-        logging.info("Starting the process to create vector index.")
+        logger.info("Starting the process to create vector index.")
         gds.run_cypher(drop_query)
         gds.run_cypher(query)
-        logging.info(f"Vector index '{index_type}' created successfully.")
+        logger.info(f"Vector index '{index_type}' created successfully.")
     except Exception as e:
-        logging.error("An error occurred while creating the vector index.", exc_info=True)
-        logging.error(f"Error details: {str(e)}")
+        logger.error(f"An error occurred while creating the vector index: {e}", exc_info=True)
 
 
 def create_fulltext_index(gds, index_type):
@@ -433,17 +433,16 @@ def create_fulltext_index(gds, index_type):
         drop_query = COMMUNITY_FULLTEXT_INDEX_DROP_QUERY
         query = COMMUNITY_INDEX_FULL_TEXT_QUERY
     else:
-        logging.error(f"Invalid index type provided: {index_type}")
+        logger.error(f"Invalid index type provided: {index_type}")
         return
 
     try:
-        logging.info("Starting the process to create full-text index.")
+        logger.info("Starting the process to create full-text index.")
         gds.run_cypher(drop_query)
         gds.run_cypher(query)
-        logging.info(f"Full-text index '{index_type}' created successfully.")
+        logger.info(f"Full-text index '{index_type}' created successfully.")
     except Exception as e:
-        logging.error("An error occurred while creating the full-text index.", exc_info=True)
-        logging.error(f"Error details: {str(e)}")
+        logger.error(f"An error occurred while creating the full-text index: {e}", exc_info=True)
 
 
 def create_community_properties(gds, model, email, uri, embedding_provider, embedding_model):
@@ -458,37 +457,37 @@ def create_community_properties(gds, model, email, uri, embedding_provider, embe
     try:
         for command, message in commands:
             gds.run_cypher(command)
-            logging.info(message)
+            logger.info(message)
 
         create_community_summaries(gds, model, email, uri)
-        logging.info("Successfully created community summaries.")
+        logger.info("Successfully created community summaries.")
 
         embedding_dimension = create_community_embeddings(gds, embedding_provider, embedding_model)
-        logging.info("Successfully created community embeddings.")
+        logger.info("Successfully created community embeddings.")
 
         create_vector_index(gds=gds, index_type=ENTITY_VECTOR_INDEX_NAME, embedding_dimension=embedding_dimension)
-        logging.info("Successfully created Entity Vector Index.")
+        logger.info("Successfully created Entity Vector Index.")
 
         create_vector_index(gds=gds, index_type=COMMUNITY_VECTOR_INDEX_NAME, embedding_dimension=embedding_dimension)
-        logging.info("Successfully created community Vector Index.")
+        logger.info("Successfully created community Vector Index.")
 
         create_fulltext_index(gds=gds, index_type=COMMUNITY_FULLTEXT_INDEX_NAME)
-        logging.info("Successfully created community fulltext Index.")
+        logger.info("Successfully created community fulltext Index.")
 
     except Exception as e:
-        logging.error(f"Error during community properties creation: {e}")
+        logger.error(f"Error during community properties creation: {e}")
         raise
 
 
 def clear_communities(gds):
     try:
-        logging.info("Starting to clear communities.")
+        logger.info("Starting to clear communities.")
         gds.run_cypher(DROP_COMMUNITIES)
-        logging.info("Communities dropped successfully")
+        logger.info("Communities dropped successfully")
         gds.run_cypher(DROP_COMMUNITY_PROPERTY)
-        logging.info("Community property dropped successfully")
+        logger.info("Community property dropped successfully")
     except Exception as e:
-        logging.error(f"An error occurred while clearing communities: {e}")
+        logger.error(f"An error occurred while clearing communities: {e}")
         raise
 
 
@@ -499,7 +498,7 @@ def create_communities(uri, username, password, database, email=None, model=COMM
 
         graph_project = create_community_graph_projection(gds)
         if graph_project.node_count() < min_entities:
-            logging.info(
+            logger.info(
                 f"Skipping community detection: graph has {graph_project.node_count()} entities, "
                 f"below threshold of {min_entities}."
             )
@@ -508,10 +507,10 @@ def create_communities(uri, username, password, database, email=None, model=COMM
 
         write_communities_success = write_communities(gds, graph_project)
         if write_communities_success:
-            logging.info("Starting Community properties creation process.")
+            logger.info("Starting Community properties creation process.")
             create_community_properties(gds, model, email, uri, embedding_provider, embedding_model)
-            logging.info("Communities creation process completed successfully.")
+            logger.info("Communities creation process completed successfully.")
         else:
-            logging.warning("Failed to write communities. Constraint was not applied.")
+            logger.warning("Failed to write communities. Constraint was not applied.")
     except Exception as e:
-        logging.error(f"Failed to create communities: {e}")
+        logger.error(f"Failed to create communities: {e}")

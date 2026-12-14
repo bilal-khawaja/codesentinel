@@ -7,25 +7,23 @@ from typing import List, Optional
 import httpx2
 
 from pydantic import BaseModel, Field
-from pydantic_ai import Agent, NativeOutput  # NativeOutput: json_schema mode; tool-call output gets 400s from gpt-oss on Groq
+from pydantic_ai import Agent, NativeOutput
 from pydantic_ai.exceptions import ModelHTTPError
-from pydantic_ai.models.google import GoogleModel
 from pydantic_ai.models.openai import OpenAIChatModel
-from pydantic_ai.providers.google import GoogleProvider
 from pydantic_ai.providers.openai import OpenAIProvider
 
 from ..graphdb.db import UniversalTokenUsageHandler, get_value_from_env, GraphDocument, GraphNode, GraphRelationship, GraphSource
 from ..document_sources.document import Document
-from ..shared.constants import ADDITIONAL_INSTRUCTIONS
+from ..shared.constants import ADDITIONAL_INSTRUCTIONS, ALLOWED_LLM_MODELS
 from .metrics import LLMMetrics
+
+logger = logging.getLogger(__name__)
 
 
 class LLMGraphBuilderException(Exception):
     """Exception raised for custom error in the pipeline."""
 
 
-# --- Structured output schema for graph extraction (replacement for
-# langchain_neo4j.LLMGraphTransformer's internal _Graph schema) ---
 
 class _ExtractedNode(BaseModel):
     id: str = Field(description="Unique identifier of the entity, e.g. its name")
@@ -77,7 +75,6 @@ are relevant to the software structure.
 """
 
 
-
 _RATE_LIMIT_MAX_RETRIES = 5
 _RATE_LIMIT_BASE_DELAY = 2.0
 
@@ -87,7 +84,7 @@ def _backoff_delay(err: ModelHTTPError, attempt: int) -> Optional[float]:
     if err.status_code != 429 or attempt >= _RATE_LIMIT_MAX_RETRIES:
         return None
     body = str(err.body).lower()
-    if "per day" in body or "perday" in body:  # daily quota (Groq TPD/RPD, Gemini PerDay): waiting seconds will not help
+    if "per day" in body or "perday" in body:
         return None
     return _RATE_LIMIT_BASE_DELAY * (2 ** attempt)
 
@@ -100,7 +97,7 @@ def _run_sync_with_backoff(fn, *args):
             delay = _backoff_delay(err, attempt)
             if delay is None:
                 raise
-            logging.warning(f"Rate limited (429); retry {attempt + 1}/{_RATE_LIMIT_MAX_RETRIES} in {delay:.0f}s")
+            logger.warning(f"Rate limited (429); retry {attempt + 1}/{_RATE_LIMIT_MAX_RETRIES} in {delay:.0f}s")
             time.sleep(delay)
 
 
@@ -112,7 +109,7 @@ async def _run_with_backoff(fn, *args):
             delay = _backoff_delay(err, attempt)
             if delay is None:
                 raise
-            logging.warning(f"Rate limited (429); retry {attempt + 1}/{_RATE_LIMIT_MAX_RETRIES} in {delay:.0f}s")
+            logger.warning(f"Rate limited (429); retry {attempt + 1}/{_RATE_LIMIT_MAX_RETRIES} in {delay:.0f}s")
             await asyncio.sleep(delay)
 
 
@@ -128,16 +125,14 @@ class LLMHandle:
         self.usage_tracker = usage_tracker
         self.metrics = LLMMetrics(model_name)
 
-    # Added defensive handling so token recording failures do not break execution flows
     def _record(self, result, label: str, started: float):
         usage = None
         try:
             if hasattr(result, "usage"):
-                # a property in current pydantic-ai, a method in older versions
                 usage = result.usage() if callable(result.usage) else result.usage
                 self.usage_tracker.add(usage)
         except Exception as usage_err:
-            logging.error(f"Error while reporting token usage: {usage_err}")
+            logger.error(f"Error while reporting token usage: {usage_err}")
         self.metrics.record(label, started, time.perf_counter(), usage)
 
     def complete(self, system_prompt: str, user_prompt: str, label: str = "complete") -> str:
@@ -215,23 +210,23 @@ class LLMHandle:
         @agent.tool_plain
         def search_communities(query: str) -> str:
 
-            from ..shared.tracing import safe_print, trace_tool
+            from ..shared.tracing import trace_tool
 
             with trace_tool(
                 "search_communities", 
                 query=query
                 ):
 
-                safe_print(f"Searching communities for query: {query}")                
+                logger.debug(f"Searching communities for query: {query}")                
                 result = community_retriever(query)
 
                 if not result:
-                    safe_print("No communities found.")
+                    logger.debug("No communities found.")
                     return "No communities found."
                 
-                safe_print(f"Found communities: {result}")
+                logger.debug(f"Found communities: {result}")
                 for row in result:
-                    safe_print(f"Community ID: {row['community_id']}, Score: {row['score']}")
+                    logger.debug(f"Community ID: {row['community_id']}, Score: {row['score']}")
 
                 return str(result)
 
@@ -241,7 +236,7 @@ class LLMHandle:
             community_ids : list[str] | None = None,
             document_names: list[str] | None = None
             ) -> str:
-            from ..shared.tracing import safe_print, trace_tool
+            from ..shared.tracing import trace_tool
 
             with trace_tool(
                 "retrieve_data",
@@ -249,7 +244,7 @@ class LLMHandle:
                 community_ids=community_ids,
                 document_names=document_names,
             ):
-                safe_print("Searching underlying graph data...")
+                logger.debug("Searching underlying graph data...")
 
                 result = data_retriever(
                     query,
@@ -258,13 +253,13 @@ class LLMHandle:
                 )
 
                 if not result:
-                    safe_print("No data rows returned.")
+                    logger.debug("No data rows returned.")
                     return "No data rows returned."
                 
-                safe_print(f" Data rows returned: {len(result)}")
+                logger.debug(f" Data rows returned: {len(result)}")
 
                 for row in result:
-                    safe_print(f"      - {dict(row)}")
+                    logger.debug(f"      - {dict(row)}")
 
                 return str(result)
 
@@ -342,7 +337,6 @@ class LLMHandle:
         return result.output
 
     async def astructured(self, system_prompt: str, user_prompt: str, output_type, label: str = "structured"):
-        # long structured answers sometimes fail validation once: allow more output retries than the default 1
         agent = Agent(self.model, output_type=NativeOutput(output_type), system_prompt=system_prompt, retries={"output": 3})
         started = time.perf_counter()
         result = await _run_with_backoff(agent.run, user_prompt)
@@ -358,37 +352,26 @@ def get_llm(model: str):
 
     if not env_value:
         err = f"Environment variable '{env_key}' is not defined as per format or missing"
-        logging.error(err)
+        logger.error(err)
         raise Exception(err)
 
-    logging.info("Model: {}".format(env_key))
+    logger.debug("Model: {}".format(env_key))
     callback_handler = UniversalTokenUsageHandler()
     try:
-        # [OPENAI-DISABLED] if "OPENAI" in model:
-        # [OPENAI-DISABLED]     model_name, api_key = env_value.split(",")
-        # [OPENAI-DISABLED]     http_client = httpx2.AsyncClient(timeout=120.0)
-        # [OPENAI-DISABLED]     provider = OpenAIProvider(api_key=api_key, http_client=http_client)
-        # [OPENAI-DISABLED]     pai_model = OpenAIChatModel(model_name, provider=provider)
-        # [OPENAI-DISABLED]
-        # [OPENAI-DISABLED] else:
-        if "GEMINI" in model:
-            # Google Gemini: value is "model_name,api_key"
-            model_name, api_key = env_value.split(",")
-            pai_model = GoogleModel(model_name.strip(), provider=GoogleProvider(api_key=api_key.strip()))
-        else:
-            # Any OpenAI-compatible endpoint (Groq, ...): value is "model_name,base_url,api_key"
-            model_name, api_endpoint, api_key = env_value.split(",")
-            http_client = httpx2.AsyncClient(timeout=120.0)
-            provider = OpenAIProvider(base_url=api_endpoint, api_key=api_key, http_client=http_client)
-            pai_model = OpenAIChatModel(model_name, provider=provider)
+        model_name, api_key = (part.strip() for part in env_value.split(","))
+        if model_name not in ALLOWED_LLM_MODELS:
+            raise ValueError(f"model '{model_name}' is not allowed, use one of: {', '.join(ALLOWED_LLM_MODELS)}")
+        http_client = httpx2.AsyncClient(timeout=120.0)
+        provider = OpenAIProvider(api_key=api_key, http_client=http_client)
+        pai_model = OpenAIChatModel(model_name, provider=provider)
 
         llm = LLMHandle(pai_model, model_name, callback_handler)
     except Exception as e:
         err = f"Error while creating LLM '{model}': {str(e)}"
-        logging.error(err)
+        logger.error(err)
         raise Exception(err)
 
-    logging.info(f"Model created - Model Version: {model}")
+    logger.debug(f"Model created - Model Version: {model}")
     return llm, model_name, callback_handler
 
 
@@ -458,7 +441,6 @@ def _extracted_graph_to_graph_document(extracted: ExtractedGraph, combined_chunk
     for r in extracted.relationships:
         if allowed_rel_set is not None and (r.source_type, r.type, r.target_type) not in allowed_rel_set:
             continue
-        # Applied string stripping to relationship targets and sources for consistent dictionary matching
         src_id = r.source_id.strip() if r.source_id else ""
         src_type = r.source_type.strip() if r.source_type else ""
         tgt_id = r.target_id.strip() if r.target_id else ""
@@ -493,7 +475,7 @@ def _extracted_graph_to_graph_document(extracted: ExtractedGraph, combined_chunk
 
 async def get_graph_document_list(
     llm: LLMHandle, combined_chunk_document_list, allowedNodes, allowedRelationship, 
-    callback_handler, additional_instructions=None, max_concurrency: int = 2  # was 5; lowered for free-tier rate limits
+    callback_handler, additional_instructions=None, max_concurrency: int = 2
 ):
     if additional_instructions:
         additional_instructions = sanitize_additional_instruction(additional_instructions)
@@ -503,8 +485,6 @@ async def get_graph_document_list(
         semaphore = asyncio.Semaphore(max_concurrency)
         system_prompt = _build_extraction_system_prompt(allowedNodes, allowedRelationship, additional_instructions)
 
-        # Refactored sequential `for` loop to concurrent `asyncio.gather` for parallel LLM extraction.
-        # This reduces graph generation latency linearly based on the number of combined chunks.
         async def _extract_doc(doc: Document) -> GraphDocument:
             async with semaphore:
                         extracted = await llm.astructured(system_prompt, doc.page_content, ExtractedGraph)
@@ -515,17 +495,16 @@ async def get_graph_document_list(
         )
         
     except Exception as e:
-        logging.error(f"Error in graph transformation: {e}", exc_info=True)
+        logger.error(f"Error in graph transformation: {e}", exc_info=True)
         raise LLMGraphBuilderException(f"Graph transformation failed: {str(e)}")
     finally:
         try:
             if callback_handler:
                 usage = callback_handler.report()
-                # Added defensive dictionary key lookup for token counts across different handlers
                 if isinstance(usage, dict):
                     token_usage = usage.get("total_tokens", usage.get("total_token_count", 0))
         except Exception as usage_err:
-            logging.error(f"Error while reporting token usage: {usage_err}")
+            logger.error(f"Error while reporting token usage: {usage_err}")
 
     return list(graph_document_list), token_usage
 
@@ -533,16 +512,16 @@ async def get_graph_document_list(
 async def get_graph_from_llm(model, chunkId_chunkDoc_list, allowedNodes, allowedRelationship, chunks_to_combine, additional_instructions=None):
     try:
         llm, model_name, callback_handler = get_llm(model)
-        logging.info(f"Using model: {model_name}")
+        logger.info(f"Using model: {model_name}")
 
         combined_chunk_document_list = get_combined_chunks(chunkId_chunkDoc_list, chunks_to_combine)
-        logging.info(f"Combined {len(combined_chunk_document_list)} chunks")
+        logger.info(f"Combined {len(combined_chunk_document_list)} chunks")
 
         if allowedNodes:
             allowed_nodes = [node.strip() for node in allowedNodes.split(',') if node.strip()]
         else:
             allowed_nodes = []
-        logging.info(f"Allowed nodes: {allowed_nodes}")
+        logger.info(f"Allowed nodes: {allowed_nodes}")
 
         allowed_relationships = []
         if allowedRelationship:
@@ -557,9 +536,9 @@ async def get_graph_from_llm(model, chunkId_chunkDoc_list, allowedNodes, allowed
                         f"source or target not in allowedNodes"
                     )
                 allowed_relationships.append((source, relation, target))
-            logging.info(f"Allowed relationships: {allowed_relationships}")
+            logger.info(f"Allowed relationships: {allowed_relationships}")
         else:
-            logging.info("No allowed relationships provided")
+            logger.info("No allowed relationships provided")
 
         graph_document_list, token_usage = await get_graph_document_list(
             llm,
@@ -569,20 +548,19 @@ async def get_graph_from_llm(model, chunkId_chunkDoc_list, allowedNodes, allowed
             callback_handler,
             additional_instructions,
         )
-        logging.info(f"Generated {len(graph_document_list)} graph documents")
+        logger.info(f"Generated {len(graph_document_list)} graph documents")
         return graph_document_list, token_usage
     except Exception as e:
-        logging.error(f"Error in get_graph_from_llm: {e}", exc_info=True)
+        logger.error(f"Error in get_graph_from_llm: {e}")
         raise LLMGraphBuilderException(f"Error in getting graph from llm: {e}")
 
 
 def sanitize_additional_instruction(instruction: str) -> str:
     """Sanitize additional instruction: neutralize braces and blocked-call patterns, normalize whitespace."""
-    logging.info("Sanitizing additional instructions")
+    logger.debug("Sanitizing additional instructions")
     instruction = instruction.replace("{", "[").replace("}", "]")
     injection_patterns = [r"os\.getenv\(", r"eval\(", r"exec\(", r"subprocess\.", r"import os", r"import subprocess"]
     for pattern in injection_patterns:
         instruction = re.sub(pattern, "[BLOCKED]", instruction, flags=re.IGNORECASE)
-    instruction = instruction.replace("{", "{{").replace("}", "}}")
     instruction = re.sub(r'\s+', ' ', instruction).strip()
     return instruction

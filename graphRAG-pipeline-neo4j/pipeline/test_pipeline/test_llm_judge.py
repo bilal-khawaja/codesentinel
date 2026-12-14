@@ -1,5 +1,5 @@
 """Tests of model_evaluation/llm_judge.py: the deepeval judge that routes through the pipeline's own LLM, so
-metrics never fall back to OpenAI. Offline: pydantic-ai's TestModel stands in for Groq."""
+metrics never fall back to deepeval's own model. Offline: pydantic-ai's TestModel stands in for the LLM."""
 import asyncio
 
 import pytest
@@ -15,7 +15,7 @@ from pipeline.llm_setup.llm import LLMHandle
 from pipeline.model_evaluation import llm_judge
 from pipeline.model_evaluation.llm_judge import LLMJudge
 
-MODEL_NAME = "openai/gpt-oss-20b"
+MODEL_NAME = "gpt-4.1-mini"
 
 
 class Verdict(BaseModel):
@@ -45,12 +45,12 @@ def test_judge_is_a_deepeval_model_named_after_the_llm_model(requested_keys):
 def test_judge_uses_the_default_judge_model(requested_keys):
     LLMJudge()
     assert requested_keys == [llm_judge.JUDGE_MODEL]
-    assert "openai_gpt" not in llm_judge.JUDGE_MODEL
+    assert llm_judge.JUDGE_MODEL.startswith("openai_gpt_4_1_")
 
 
 def test_judge_can_use_another_model(requested_keys):
-    LLMJudge("groq_other_model")
-    assert requested_keys == ["groq_other_model"]
+    LLMJudge("openai_gpt_4_1_nano")
+    assert requested_keys == ["openai_gpt_4_1_nano"]
 
 
 def test_load_model_returns_the_llm_handle(requested_keys):
@@ -93,7 +93,7 @@ def test_deepeval_metrics_accept_the_judge(requested_keys, build):
 
 
 def test_eval_files_no_longer_name_an_openai_judge():
-    """The eval scripts must pass the Groq judge, not the string "gpt-4.1-mini" (deepeval would call OpenAI)."""
+    """The eval scripts must pass the pipeline judge, not the string "gpt-4.1-mini" (deepeval would bypass the pipeline)."""
     from pathlib import Path
 
     eval_dir = Path(llm_judge.__file__).parent

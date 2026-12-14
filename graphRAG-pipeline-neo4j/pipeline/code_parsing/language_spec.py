@@ -12,7 +12,7 @@ class LanguageSpec:
     class_types: tuple
     import_types: tuple
     call_types: tuple
-    wrapper_types: tuple = ()  # nodes that wrap a definition, e.g. python decorators
+    wrapper_types: tuple = ()
 
 
 PYTHON = LanguageSpec(

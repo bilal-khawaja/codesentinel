@@ -2,8 +2,7 @@
 
 Every LLMHandle owns one LLMMetrics and records each call into it, so after any piece of work:
 
-    # [OPENAI-DISABLED] llm, _, _ = get_llm("openai_gpt_4_1_mini")
-    llm, _, _ = get_llm("gemini_flash_lite")
+    llm, _, _ = get_llm("openai_gpt_4_1_mini")
     ... run work ...
     print(llm.metrics.report())      # readable text
     llm.metrics.summary()            # dict, for logs or API responses
@@ -22,15 +21,17 @@ from typing import List, Optional
 
 from genai_prices import Usage, calc_price
 
+logger = logging.getLogger(__name__)
+
 
 @dataclass
 class CallMetrics:
-    label: str                   # what the call was for, e.g. "review:Gateway.charge"
+    label: str
     model: str
     seconds: float
     input_tokens: int
     output_tokens: int
-    cost_usd: Optional[float]    # None when the model's price is unknown
+    cost_usd: Optional[float]
 
     @property
     def total_tokens(self) -> int:
@@ -45,11 +46,11 @@ def calculate_cost(model_name: str, input_tokens: int, output_tokens: int, cache
             per_million_in, per_million_out = (float(part) for part in override.split(","))
             return (input_tokens * per_million_in + output_tokens * per_million_out) / 1_000_000
         except ValueError:
-            logging.error(f"Ignoring malformed price override for {model_name}: {override!r}")
+            logger.error(f"Ignoring malformed price override for {model_name}: {override!r}")
     try:
         usage = Usage(input_tokens=input_tokens, output_tokens=output_tokens, cache_read_tokens=cached_tokens or None)
         return float(calc_price(usage, model_ref=model_name).total_price)
-    except Exception:  # unknown model, or pricing data without that model
+    except Exception:
         return None
 
 
@@ -59,7 +60,7 @@ class LLMMetrics:
         self.calls: List[CallMetrics] = []
         self._first_start: Optional[float] = None
         self._last_end: Optional[float] = None
-        self._lock = threading.Lock()  # calls are recorded from concurrent tasks and threads
+        self._lock = threading.Lock()
 
     def record(self, label: str, started: float, ended: float, usage=None) -> CallMetrics:
         """Add one finished call. `started` and `ended` are time.perf_counter() values and
@@ -98,8 +99,8 @@ class LLMMetrics:
             "output_tokens": sum(c.output_tokens for c in calls),
             "total_tokens": sum(c.total_tokens for c in calls),
             "cost_usd": round(sum(known), 6) if known else None,
-            "cost_complete": len(known) == len(calls),   # False: some calls had no known price
-            "total_seconds": round(sum(c.seconds for c in calls), 3),  # added up, so more than wall time when calls overlap
+            "cost_complete": len(known) == len(calls),
+            "total_seconds": round(sum(c.seconds for c in calls), 3),
             "wall_seconds": round(wall, 3),
             "average_seconds": round(sum(c.seconds for c in calls) / len(calls), 3) if calls else 0.0,
             "slowest": max(calls, key=lambda c: c.seconds).label if calls else None,

@@ -148,12 +148,10 @@ def get_finding(graph, finding_id: str) -> str:
 
 
 def search_findings(graph, query: str, limit: int = 10, include_dismissed: bool = False,
-                    # [OPENAI-DISABLED] embedding_provider: str = "openai", embedding_model: str = "text-embedding-3-small") -> str:
                     embedding_provider: str = DEFAULT_EMBEDDING_PROVIDER, embedding_model: str = DEFAULT_EMBEDDING_MODEL) -> str:
     limit = _limit(limit)
     embeddings, _ = load_embedding_model(embedding_provider, embedding_model)
     vector = embeddings.embed_query(query)
-    # ask for extra neighbours: the status filter runs after the index lookup
     rows = graph.query(SEARCH_QUERY, {"index": FINDING_VECTOR_INDEX, "k": limit * 3,
                                       "vector": vector, "include_dismissed": include_dismissed})[:limit]
     if not rows:
@@ -181,7 +179,6 @@ def security_summary(graph, file: Optional[str] = None, limit: int = DEFAULT_LIM
     return "\n".join(lines + [NOT_PROOF])
 
 
-# Thin wrappers for the agent: open the connection from the environment like the other tools do.
 def _graph():
     return create_graph_database_connection(get_neo4j_credentials())
 

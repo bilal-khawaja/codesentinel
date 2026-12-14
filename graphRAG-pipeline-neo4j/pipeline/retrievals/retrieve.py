@@ -6,15 +6,15 @@ from ..shared.constants import (
     CHAT_SYSTEM_TEMPLATE, CHAT_MODE_CONFIG_MAP, CHAT_DEFAULT_MODE, CHAT_SEARCH_KWARG_SCORE_THRESHOLD,
     DEFAULT_EMBEDDING_PROVIDER, DEFAULT_EMBEDDING_MODEL, DEFAULT_LLM_MODEL,
 )
-from dataclasses import asdict
 
-# [OPENAI-DISABLED] MODEL = get_value_from_env('DEFAULT_TEST_MODEL', 'openai_gpt_4_1_mini')
+logger = logging.getLogger(__name__)
+
 MODEL = get_value_from_env('DEFAULT_TEST_MODEL', DEFAULT_LLM_MODEL)
 
 def get_chat_mode_settings(mode, settings_map=CHAT_MODE_CONFIG_MAP):
     settings = settings_map.get(mode)
     if not settings:
-        logging.error(f"Unknown chat mode '{mode}', falling back to default '{CHAT_DEFAULT_MODE}'")
+        logger.error(f"Unknown chat mode '{mode}', falling back to default '{CHAT_DEFAULT_MODE}'")
         settings = settings_map[CHAT_DEFAULT_MODE]
     settings["mode"] = mode
     return settings
@@ -111,7 +111,6 @@ def get_neo4j_credentials():
     )
 
 
-
 def data_retriever(
         query: str,
         community_ids: list[str] | None = None,
@@ -124,9 +123,7 @@ def data_retriever(
     rows = get_neo4j_retriever_rows(
         graph, document_names, 
         chat_mode_settings,
-        # [OPENAI-DISABLED] embedding_provider="openai",
         embedding_provider=DEFAULT_EMBEDDING_PROVIDER,
-        # [OPENAI-DISABLED] embedding_model="text-embedding-3-small", 
         embedding_model=DEFAULT_EMBEDDING_MODEL, 
         community_ids=community_ids,
         query=query)
@@ -141,9 +138,7 @@ def community_retriever(
     graph = create_graph_database_connection(creds)
 
     embedding_function, _ = load_embedding_model(
-        # [OPENAI-DISABLED] "openai",
         DEFAULT_EMBEDDING_PROVIDER,
-        # [OPENAI-DISABLED] "text-embedding-3-small",
         DEFAULT_EMBEDDING_MODEL,
     )
 

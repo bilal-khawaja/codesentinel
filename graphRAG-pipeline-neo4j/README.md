@@ -58,7 +58,7 @@ from pipeline.code_parsing.language_spec import PYTHON
 from pipeline.code_analysis.analyzer import analyze_file
 
 source = open("app.py", encoding="utf-8").read()
-llm, _, _ = get_llm("gemini_flash_lite")
+llm, _, _ = get_llm("openai_gpt_4_1_mini")
 report = asyncio.run(analyze_file(llm, source, "app.py", extract(source, PYTHON)))
 
 for finding in report.findings:
@@ -91,6 +91,21 @@ A pydantic-ai query agent (`llm_setup/llm.py`, `create_query_agent`) exposes the
 - `find_symbol`: the code, signature and location of a function, class or variable.
 - `get_neighbors`: callers, callees, subclasses, variable users and contents, by relationship type, direction and depth.
 
+## Scan a repository
+
+Takes a GitHub URL, a local folder or a `.zip`. Python files only.
+
+```bash
+just scan https://github.com/owner/repo --dry-run   # estimate tokens, free
+just scan https://github.com/owner/repo             # scan and report
+just scan C:/path/to/project --rules-only           # rule scan, no LLM
+```
+
+LLM review takes the riskiest files first and stops at `--max-tokens` (default 500,000); run again to review the
+rest. Unchanged files are not reviewed again. Only risky functions are reviewed unless `--review-all` is given.
+Other options: `--ref`, `--max-files`, `--docs`, `--summaries`, `--communities` (needs Neo4j GDS).
+`GITHUB_TOKEN` in `.env` enables private repositories.
+
 ## Status and what is left
 
 | Area | Status |
@@ -102,34 +117,11 @@ A pydantic-ai query agent (`llm_setup/llm.py`, `create_query_agent`) exposes the
 | Detector phase 1: rule scan | Done |
 | Detector phase 2: LLM review, verification, file summary | Done |
 | Detector phase 3: storing findings in Neo4j | Done |
-| Detector phase 4: wire analysis into `ingest()` | **Not done** |
-| Detector phase 5: agent tools for findings | **Not done** |
-| Detector phase 6: accuracy evaluation | **Not done** |
-| Repo-wide ingest | Not started |
+| Detector phase 4: wire analysis into `ingest()` | Done |
+| Detector phase 5: agent tools for findings | Done |
+| Detector phase 6: accuracy evaluation | Done |
+| Repository scan | Done |
 | Languages other than Python | Not started |
-
-**Phase 4, analysis inside `ingest()`**
-- New arguments `analyze`, `review_model` and `review_all`.
-- Run analysis after the link step, because it needs the call graph.
-- Analyze files that were ingested earlier but never analyzed, without re-ingesting them.
-- Fetch graph context without blocking the event loop.
-- Return an `analysis` block and the review's metrics.
-- An analysis failure must not fail the ingest.
-
-**Phase 5, agent tools for findings**
-- `list_findings`, `get_finding`, `search_findings` and `security_summary`.
-- A reviewer role in the system prompt: every claim cites a finding id and lines, and "no findings" means "nothing detected", not "safe".
-- Finding text comes from an LLM that read untrusted code, so tool results mark it as data.
-- Optional: `analyze_symbol` to review on demand.
-
-**Phase 6, accuracy**
-- A labeled set of vulnerable and clean files, to measure precision and recall.
-- The model's judgment varies run to run (for example, it sometimes flags a harmless function as low-severity injection), and today only one hand-made sample has been run.
-
-**Repo mode (later)**
-- A directory walker and batch hash check (one query for the whole repo, unchanged files skipped before parsing).
-- Run the link step once at the end of a batch instead of after every file.
-- Delete from the graph files that no longer exist on disk.
 
 **Known limits**
 - Python only.
@@ -143,7 +135,7 @@ A pydantic-ai query agent (`llm_setup/llm.py`, `create_query_agent`) exposes the
 - [uv](https://docs.astral.sh/uv/)
 - [just](https://github.com/casey/just) (optional, for the shortcut commands)
 - Docker (for a local Neo4j with APOC and Graph Data Science)
-- A [Google Gemini](https://aistudio.google.com/apikey) API key for the LLM (default model `gemini-3.5-flash-lite`). The free tier has per-minute and per-day request limits, so large ingests can hit HTTP 429; calls retry with backoff, but a daily limit needs a wait or a paid tier. Any OpenAI-compatible endpoint (e.g. Groq) still works with a 3-field config.
+- An [OpenAI](https://platform.openai.com/api-keys) API key. Only `gpt-4.1-mini` (default) and `gpt-4.1-nano` are accepted.
 - Embeddings run locally with [fastembed](https://github.com/qdrant/fastembed) (`BAAI/bge-small-en-v1.5`, 384 dimensions). No API key is needed; the model (about 70 MB) downloads on first use.
 
 ## Getting started
@@ -169,14 +161,14 @@ A pydantic-ai query agent (`llm_setup/llm.py`, `create_query_agent`) exposes the
    NEO4J_DATABASE=neo4j
 
    # One line per model you plan to use. The key is matched against the model= argument
-   # (uppercased, dots -> underscores). Value: model_name,endpoint,api_key
-   LLM_MODEL_CONFIG_GEMINI_FLASH_LITE="gemini-3.5-flash-lite,your-gemini-api-key"
+   # (uppercased, dots -> underscores). Value: model_name,api_key
+   LLM_MODEL_CONFIG_OPENAI_GPT_4_1_MINI="gpt-4.1-mini,sk-your-openai-key"
 
    # Optional: where fastembed caches the embedding model (default: system temp folder).
    # FASTEMBED_CACHE_DIR="C:/Users/you/.cache/fastembed"
    ```
 
-   Any OpenAI-compatible endpoint works the same way. See `example.env` for the optional tuning variables.
+   See `example.env` for the optional tuning variables.
 
    Changing the embedding model changes the vector size (384 for bge-small). Existing vector indexes and stored embeddings must be rebuilt (re-ingest, or re-embed in place) when you switch.
 
@@ -203,14 +195,14 @@ A pydantic-ai query agent (`llm_setup/llm.py`, `create_query_agent`) exposes the
 
    asyncio.run(ingest(
        source_path="/path/to/document.pdf",
-       model="gemini_flash_lite",
+       model="openai_gpt_4_1_mini",
        credentials=creds,
        embedding_provider="local",
        embedding_model="BAAI/bge-small-en-v1.5",
    ))
 
-   asyncio.run(ingest_from_url("https://example.com/article", model="gemini_flash_lite", credentials=creds))
-   asyncio.run(ingest_from_wikipedia("Amazon (company)", model="gemini_flash_lite", credentials=creds))
+   asyncio.run(ingest_from_url("https://example.com/article", model="openai_gpt_4_1_mini", credentials=creds))
+   asyncio.run(ingest_from_wikipedia("Amazon (company)", model="openai_gpt_4_1_mini", credentials=creds))
 
    answer = retrieve(
        query="Who founded Amazon?",
@@ -218,7 +210,7 @@ A pydantic-ai query agent (`llm_setup/llm.py`, `create_query_agent`) exposes the
        credentials=creds,
        embedding_provider="local",
        embedding_model="BAAI/bge-small-en-v1.5",
-       model="gemini_flash_lite",
+       model="openai_gpt_4_1_mini",
    )
    print(answer["answer"], answer["sources"])
    ```
@@ -232,7 +224,7 @@ A pydantic-ai query agent (`llm_setup/llm.py`, `create_query_agent`) exposes the
    ```python
    result = asyncio.run(ingest(
        source_path="/path/to/project/pkg/app.py",
-       model="gemini_flash_lite",
+       model="openai_gpt_4_1_mini",
        credentials=creds,
        root_dir="/path/to/project",
        rebuild_communities=False,

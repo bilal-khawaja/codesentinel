@@ -8,14 +8,14 @@ from ..shared.constants import GRAPH_CLEANUP_PROMPT, DEFAULT_LLM_MODEL
 from ..llm_setup.llm import get_llm
 from ..graphdb.graphDB_dataAccess import graphDBdataAccess
 
-# Constants for Full-Text Indexes
+logger = logging.getLogger(__name__)
+
 LABELS_QUERY = "CALL db.labels()"
 FILTER_LABELS = ["Chunk", "Document", "__Community__", "Finding"]
 FULL_TEXT_QUERY = "CREATE FULLTEXT INDEX entities FOR (n{labels_str}) ON EACH [n.id, n.description];"
 HYBRID_SEARCH_FULL_TEXT_QUERY = "CREATE FULLTEXT INDEX keyword FOR (n:Chunk) ON EACH [n.text]"
 COMMUNITY_INDEX_FULL_TEXT_QUERY = "CREATE FULLTEXT INDEX community_keyword FOR (n:`__Community__`) ON EACH [n.summary]"
 
-# Constants for Vector Indexes
 CHUNK_VECTOR_INDEX_NAME = "vector"
 ENTITY_VECTOR_INDEX_NAME = "entity_vector"
 COMMUNITY_VECTOR_INDEX_NAME = "community_vector"
@@ -63,7 +63,7 @@ def create_vector_index(session, index_name, node_label, embedding_property, emb
         embedding_dimension=embedding_dimension
     )
     session.run(query)
-    logging.info(f"Vector index '{index_name}' created successfully.")
+    logger.info(f"Vector index '{index_name}' created successfully.")
 
 
 def create_fulltext_index(session, index_type, query):
@@ -81,16 +81,16 @@ def create_fulltext_index(session, index_type, query):
             labels_str = ":" + "|".join([f"`{label}`" for label in labels])
             query = query.format(labels_str=labels_str)
         else:
-            logging.info("Full-text index for entities not created as no labels were found.")
+            logger.info("Full-text index for entities not created as no labels were found.")
             return
 
     session.run(query)
-    logging.info(f"Full-text index for '{index_type}' created successfully.")
+    logger.info(f"Full-text index for '{index_type}' created successfully.")
 
 
 def create_vector_fulltext_indexes(credentials, embedding_provider, embedding_model):
     """Creates all configured full-text and vector indexes."""
-    logging.info("Starting the process of creating full-text and vector indexes.")
+    logger.info("Starting the process of creating full-text and vector indexes.")
 
     _, dimension = load_embedding_model(embedding_provider, embedding_model)
     if not dimension:
@@ -100,28 +100,28 @@ def create_vector_fulltext_indexes(credentials, embedding_provider, embedding_mo
     try:
         driver = get_graphDB_driver(credentials)
         driver.verify_connectivity()
-        logging.info("Database connectivity verified.")
+        logger.info("Database connectivity verified.")
 
         with driver.session() as session:
             for index_config in FULLTEXT_INDEXES:
                 try:
                     create_fulltext_index(session, index_config["type"], index_config["query"])
                 except Exception as e:
-                    logging.error(f"Failed to create full-text index for type '{index_config['type']}': {e}")
+                    logger.error(f"Failed to create full-text index for type '{index_config['type']}': {e}")
 
             for index_config in VECTOR_INDEXES:
                 try:
                     create_vector_index(session, index_config["name"], index_config["label"], index_config["property"], dimension)
                 except Exception as e:
-                    logging.error(f"Failed to create vector index '{index_config['name']}': {e}")
+                    logger.error(f"Failed to create vector index '{index_config['name']}': {e}")
     except Exception as e:
-        logging.error(f"An error occurred during the index creation process: {e}", exc_info=True)
+        logger.error(f"An error occurred during the index creation process: {e}", exc_info=True)
     finally:
         if driver:
             driver.close()
-            logging.info("Driver closed successfully.")
+            logger.info("Driver closed successfully.")
 
-    logging.info("Full-text and vector index creation process completed.")
+    logger.info("Full-text and vector index creation process completed.")
 
 
 def create_entity_embedding(graph, embedding_provider, embedding_model):
@@ -142,7 +142,7 @@ def fetch_entities_for_embedding(graph):
 
 def update_embeddings(rows, graph, embedding_provider, embedding_model):
     embeddings, dimension = load_embedding_model(embedding_provider, embedding_model)
-    logging.info("update embedding for entities")
+    logger.info("update embedding for entities")
     for row in rows:
         row['embedding'] = embeddings.embed_query(row['text'])
     query = """
@@ -162,7 +162,6 @@ def graph_schema_consolidation(graph):
     graphDb_data_Access = graphDBdataAccess(graph)
     node_labels, relation_labels = graphDb_data_Access.get_nodelabels_relationships()
 
-    # [OPENAI-DISABLED] graph_cleanup_model = get_value_from_env("GRAPH_CLEANUP_MODEL", 'openai_gpt_4_1_mini')
     graph_cleanup_model = get_value_from_env("GRAPH_CLEANUP_MODEL", DEFAULT_LLM_MODEL)
     llm, _, _ = get_llm(graph_cleanup_model)
 
@@ -175,8 +174,8 @@ def graph_schema_consolidation(graph):
     node_mapping = {old: new for new, old_list in mappings['nodes'].items() for old in old_list if new != old}
     relation_mapping = {old: new for new, old_list in mappings['relationships'].items() for old in old_list if new != old}
 
-    logging.info(f"Node Labels: Total = {len(node_labels)}, Reduced to = {len(set(node_mapping.values()))} (from {len(node_mapping)})")
-    logging.info(f"Relationship Types: Total = {len(relation_labels)}, Reduced to = {len(set(relation_mapping.values()))} (from {len(relation_mapping)})")
+    logger.info(f"Node Labels: Total = {len(node_labels)}, Reduced to = {len(set(node_mapping.values()))} (from {len(node_mapping)})")
+    logger.info(f"Relationship Types: Total = {len(relation_labels)}, Reduced to = {len(set(relation_mapping.values()))} (from {len(relation_mapping)})")
 
     for old_label, new_label in node_mapping.items():
         query = f"""

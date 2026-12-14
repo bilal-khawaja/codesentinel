@@ -12,7 +12,7 @@ creates no edge; the raw text stays on the entity for the LLM to read."""
 from typing import Dict, List, Optional, Set, Tuple, Union
 
 Entity = dict
-ModuleRef = Tuple[str, str]  # ("module", dotted name)
+ModuleRef = Tuple[str, str]
 Edge = Tuple[str, str, str]
 
 
@@ -22,9 +22,9 @@ def resolve_links(entities: List[Entity]) -> Set[Edge]:
 
 class _Resolver:
     def __init__(self, entities: List[Entity]):
-        self.by_key: Dict[Tuple[str, str], Entity] = {}      # (file, qualname) -> entity
-        self.members: Dict[Tuple[str, Optional[str]], Dict[str, Entity]] = {}  # (file, parent) -> {name: entity}
-        self.modules: Dict[str, Entity] = {}                 # file -> Module entity
+        self.by_key: Dict[Tuple[str, str], Entity] = {}
+        self.members: Dict[Tuple[str, Optional[str]], Dict[str, Entity]] = {}
+        self.modules: Dict[str, Entity] = {}
         self.entities = entities
         for entity in entities:
             if entity["type"] == "Module":
@@ -33,6 +33,7 @@ class _Resolver:
                 self.by_key[(entity["file"], entity["qualname"])] = entity
                 self.members.setdefault((entity["file"], entity.get("parent")), {})[entity["name"]] = entity
         self.import_maps = {file: _parse_imports(module) for file, module in self.modules.items()}
+        self.scopes = {file: module.get("scope") for file, module in self.modules.items()}
 
     def edges(self) -> Set[Edge]:
         edges: Set[Edge] = set()
@@ -51,8 +52,8 @@ class _Resolver:
                 for _, module, imported in self.import_maps[entity["file"]].values():
                     module = self._absolute_module(entity["file"], module)
                     submodule = f"{module}.{imported}" if module else imported
-                    for dotted in (module, submodule if imported else ""):  # `from pkg import utils` imports pkg.utils
-                        target_file = self._file_of(dotted)
+                    for dotted in (module, submodule if imported else ""):
+                        target_file = self._file_of(dotted, entity["file"])
                         if target_file and target_file != entity["file"]:
                             edges.add((entity["id"], "IMPORTS", self.modules[target_file]["id"]))
         return edges
@@ -65,7 +66,7 @@ class _Resolver:
             elif target["id"] != source["id"]:
                 edges.add((source["id"], "USES", target["id"]))
         elif _is_entity(last) and last["type"] == "Variable":
-            edges.add((source["id"], "USES", last["id"]))  # e.g. self.client.get(): uses `client`
+            edges.add((source["id"], "USES", last["id"]))
 
     def _resolve_chain(self, chain: str, scope: Entity):
         """Follow `a.b.c` one segment at a time. Returns (final, last_entity_reached);
@@ -76,7 +77,7 @@ class _Resolver:
         for segment in segments[1:]:
             if current is None:
                 break
-            current = self._step(current, segment)
+            current = self._step(current, segment, scope["file"])
             if _is_entity(current):
                 last = current
         return current, last
@@ -86,7 +87,7 @@ class _Resolver:
         if name in ("self", "cls"):
             return self._enclosing_class(scope)
         current = scope
-        while current is not None:  # innermost function scope outwards (class scopes are not visible by bare name)
+        while current is not None:
             if current["type"] == "Function":
                 nested = self.by_key.get((file, f"{current['qualname']}.{name}"))
                 if nested:
@@ -99,16 +100,18 @@ class _Resolver:
             return top_level
         return self._import_binding(file, name)
 
-    def _step(self, current: Union[Entity, ModuleRef], segment: str) -> Union[Entity, ModuleRef, None]:
-        if isinstance(current, tuple):  # module: its top-level symbol, or a submodule
-            file = self._file_of(current[1])
+    def _step(
+        self, current: Union[Entity, ModuleRef], segment: str, importer: str,
+    ) -> Union[Entity, ModuleRef, None]:
+        if isinstance(current, tuple):
+            file = self._file_of(current[1], importer)
             if file and (file, segment) in self.by_key:
                 return self.by_key[(file, segment)]
             submodule = f"{current[1]}.{segment}"
-            return ("module", submodule) if self._file_of(submodule) else None
+            return ("module", submodule) if self._file_of(submodule, importer) else None
         if current["type"] == "Class":
             return self._member(current, segment)
-        return None  # the type of a function result or variable is unknown
+        return None
 
     def _member(self, cls: Entity, name: str) -> Optional[Entity]:
         for klass in self._mro(cls):
@@ -151,13 +154,13 @@ class _Resolver:
             return None
         _, module, imported = binding
         module = self._absolute_module(file, module)
-        if not imported:  # `import a.b as c`
+        if not imported:
             return ("module", module)
-        module_file = self._file_of(module)
+        module_file = self._file_of(module, file)
         if module_file and (module_file, imported) in self.by_key:
             return self.by_key[(module_file, imported)]
         submodule = f"{module}.{imported}" if module and not module.endswith(".") else f"{module}{imported}"
-        return ("module", submodule) if self._file_of(submodule) else None
+        return ("module", submodule) if self._file_of(submodule, file) else None
 
     def _absolute_module(self, file: str, module: str) -> str:
         """Resolve a relative import (`.utils`, `..pkg.x`) against the importing file's package."""
@@ -169,15 +172,17 @@ class _Resolver:
         rest = module.lstrip(".")
         return ".".join(package + ([rest] if rest else []))
 
-    def _file_of(self, dotted: str) -> Optional[str]:
+    def _file_of(self, dotted: str, importer: str) -> Optional[str]:
         """File for a dotted module name: exact match, else a unique suffix match
         (imports are written from the project root, file ids may carry extra folders)."""
         if not dotted:
             return None
-        exact = [f for f in self.modules if _dotted(f) == dotted]
+        scope = self.scopes.get(importer)
+        files = [f for f in self.modules if self.scopes[f] == scope]
+        exact = [f for f in files if _dotted(f) == dotted]
         if len(exact) == 1:
             return exact[0]
-        suffix = [f for f in self.modules if _dotted(f).endswith("." + dotted)]
+        suffix = [f for f in files if _dotted(f).endswith("." + dotted)]
         return suffix[0] if len(suffix) == 1 and not exact else None
 
 

@@ -6,12 +6,11 @@ from ..code_parsing.chunker import lines_outside
 from ..code_parsing.extractor import CodeInfo, Symbol
 from .models import Finding
 
-MAX_REVIEW_LINES = 250        # longer units are cut, and the review says so
-LONG_FUNCTION_LINES = 40      # functions this long are reviewed even if nothing flagged them
+MAX_REVIEW_LINES = 250
+LONG_FUNCTION_LINES = 40
 MIN_ENTRY_POINT_LINES = 5
-CONTEXT_LIMIT = 10            # callers and callees listed per unit
+CONTEXT_LIMIT = 10
 
-# Calls that touch the outside world: a function using one is worth a review.
 SINK_HEADS = {"os", "subprocess", "pickle", "yaml", "marshal", "requests", "httpx", "urllib", "socket",
               "shutil", "sqlite3", "tempfile", "ftplib", "smtplib", "eval", "exec", "open"}
 SINK_METHODS = {"execute", "executemany", "executescript", "raw", "system", "popen", "urlopen", "request",
@@ -24,21 +23,21 @@ class SymbolContext:
     callers: List[str] = field(default_factory=list)
     callees: List[str] = field(default_factory=list)
     entry_point: bool = False
-    known: bool = False   # True when read from the graph; False = the file was analyzed on its own
+    known: bool = False
 
 
 @dataclass
 class ReviewUnit:
     file: str
-    symbol: Optional[str]                 # qualname, None = the module-level code of the file
+    symbol: Optional[str]
     signature: str
     summary: str
-    lines: List[Tuple[int, str]]          # (line number, text), what the reviewer sees
+    lines: List[Tuple[int, str]]
     truncated: bool = False
     calls: List[str] = field(default_factory=list)
     decorated: bool = False
-    imports: List[str] = field(default_factory=list)   # names the file imports ("time", "Path", ...)
-    defined: List[str] = field(default_factory=list)   # top-level functions, classes and variables of the file
+    imports: List[str] = field(default_factory=list)
+    defined: List[str] = field(default_factory=list)
 
     @property
     def line_numbers(self) -> set:
@@ -115,7 +114,7 @@ def needs_review(unit: ReviewUnit, rule_findings: List[Finding], context: Symbol
     if rule_findings:
         return True
     if unit.symbol is None:
-        return False  # module-level code is only reviewed when the scanner flagged it
+        return False
     if _calls_a_sink(unit.calls):
         return True
     size = len(unit.lines)

@@ -1,5 +1,4 @@
-from deepeval import assert_test
-from deepeval.metrics import FaithfulnessMetric, AnswerRelevancyMetric, GEval
+from deepeval.metrics import GEval
 from deepeval.test_case import LLMTestCase, LLMTestCaseParams
 from dotenv import load_dotenv
 from ..retrievals.retrieve import retrieve,get_neo4j_credentials
@@ -17,7 +16,6 @@ load_dotenv(dotenv_path=ENV_FILE, override=False)
 if not all(get_value_from_env(key) for key in ("NEO4J_URI", "NEO4J_USERNAME", "NEO4J_PASSWORD")):
     raise RuntimeError(f"Required Neo4j settings were not loaded from {ENV_FILE}")
 
-# [OPENAI-DISABLED] MODEL = get_value_from_env('DEFAULT_TEST_MODEL', 'openai_gpt_4_1_mini')
 MODEL = get_value_from_env('DEFAULT_TEST_MODEL', DEFAULT_LLM_MODEL)
 TEST_DATA_DIR = PACKAGE_ROOT / "test_data"
 SAMPLE_FILE = TEST_DATA_DIR / "Apple stock during pandemic.pdf"
@@ -39,9 +37,7 @@ def model_eval():
         query=question,
         mode="graph_vector",
         credentials=creds,
-        # [OPENAI-DISABLED] embedding_provider="openai",
         embedding_provider="local",
-        # [OPENAI-DISABLED] embedding_model="text-embedding-3-small",
         embedding_model="BAAI/bge-small-en-v1.5",
         model=MODEL,
     )
@@ -53,39 +49,14 @@ def model_eval():
         retrieval_context =result['retrieval_context'],
     )
 
-    # faithfulness = FaithfulnessMetric(
-    #     threshold=0.8,
-    #     include_reason = True,
-    # )
 
-    # answer_relevancy = AnswerRelevancyMetric(
-    #     threshold=0.8,
-    #     include_reason = True,
-    # )
-    # faithfulness.measure(test_case)
-    # answer_relevancy.measure(test_case)
 
-    # print("Faithfulness:")
-    # print("Score:", faithfulness.score)
-    # print("Reason:", faithfulness.reason)
 
-    # print("\nAnswer Relevancy:")
-    # print("Score:", answer_relevancy.score)
-    # print("Reason:", answer_relevancy.reason)
 
-    # assert_test(
-    #     test_case,
-    #     [
-    #         faithfulness,
-    #         answer_relevancy,
-    #     ]
-    # )
 
     answer_correctness = GEval(
     name="Answer Correctness",
-    # [OPENAI-DISABLED] model="gpt-4.1-mini",
     model=LLMJudge(MODEL),
-    # criteria is the instructions given to the LLM evaluator to determine whether the actual answer is correct and agrees with the expected answer.
     criteria=(
         "Determine whether the actual answer correctly answers the input "
         "question and agrees with the expected answer. "
@@ -93,7 +64,6 @@ def model_eval():
         "dates, names, and other specific values. "
         "Penalize missing or incorrect factual details."
     ),
-    # evaluation_params specifies which parameters of the test case will be used for evaluation, taken from LLMTestCase.
     evaluation_params=[
         LLMTestCaseParams.INPUT,
         LLMTestCaseParams.ACTUAL_OUTPUT,

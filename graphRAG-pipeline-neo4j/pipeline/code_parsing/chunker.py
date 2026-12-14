@@ -5,8 +5,8 @@ from ..document_sources.document import Document
 from .extractor import CodeInfo, Symbol
 
 MODULE_SYMBOL = "<module>"
-LARGE_CLASS_LINES = 80    # classes longer than this are chunked per method
-MAX_CHUNK_LINES = 120     # chunks longer than this are split by lines
+LARGE_CLASS_LINES = 80
+MAX_CHUNK_LINES = 120
 
 NumberedLines = List[Tuple[int, str]]
 

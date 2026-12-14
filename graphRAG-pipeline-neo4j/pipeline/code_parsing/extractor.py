@@ -14,19 +14,19 @@ MAX_RAW_CALL_CHARS = 120
 
 @dataclass
 class Symbol:
-    kind: str                 # "Function", "Class" or "Variable" (methods are Functions with a parent)
+    kind: str
     name: str
-    qualname: str             # "Class.method", "outer.inner", "CONSTANT" ...
-    parent: Optional[str]     # qualname of the enclosing class or function, None at module level
-    start_line: int           # 1-based, includes decorators
+    qualname: str
+    parent: Optional[str]
+    start_line: int
     end_line: int
     signature: str
-    docstring: str            # first docstring line, "" if none
+    docstring: str
     source: str
-    bases: List[str] = field(default_factory=list)   # Class: base class expressions, e.g. "models.Base"
-    calls: List[str] = field(default_factory=list)   # Function: every call, e.g. "Gateway.charge", "self.verify"
-    refs: List[str] = field(default_factory=list)    # Function: non-call reads of names/attributes
-    locals: List[str] = field(default_factory=list)  # Function: parameters and locally bound names
+    bases: List[str] = field(default_factory=list)
+    calls: List[str] = field(default_factory=list)
+    refs: List[str] = field(default_factory=list)
+    locals: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -35,7 +35,7 @@ class CodeInfo:
     line_count: int
     module_docstring: str = ""
     symbols: List[Symbol] = field(default_factory=list)
-    imports: List[str] = field(default_factory=list)  # "alias|module|name" ("from x import y as z" -> "z|x|y")
+    imports: List[str] = field(default_factory=list)
 
 
 def extract(source: str, spec: LanguageSpec) -> CodeInfo:
@@ -43,7 +43,7 @@ def extract(source: str, spec: LanguageSpec) -> CodeInfo:
     and keep every call/reference as a plain dotted string. Nothing is resolved here:
     resolver.py turns these strings into edges once it can see the other files."""
     data = source.encode("utf-8")
-    tree = get_parser(spec.name).parse(data)  # nodes point into the tree: it must outlive the walk
+    tree = get_parser(spec.name).parse(data)
     info = CodeInfo(language=spec.name, line_count=len(source.splitlines()))
     _Walker(data, spec, info).walk(tree.root_node)
     return info
@@ -54,8 +54,6 @@ class _Walker:
         self.data = data
         self.spec = spec
         self.info = info
-        # Line numbers come from byte offsets: node.start_point / end_point crash
-        # (access violation) in the tree-sitter build we run on, so they are never used.
         self.line_starts = [0] + [i + 1 for i, byte in enumerate(data) if byte == 10]
 
     def start_line(self, node) -> int:
@@ -170,7 +168,7 @@ class _Walker:
     def _add_variable(self, name, parent, statement):
         qualname = self._qualname(parent, name)
         if any(s.qualname == qualname for s in self.info.symbols):
-            return  # re-assignment of a variable we already track
+            return
         text = self.text(statement)
         self.info.symbols.append(Symbol(
             kind="Variable",
@@ -358,7 +356,7 @@ class _FunctionScan:
             self.calls.append(".".join(chain))
             for extra in extra_nodes:
                 self._visit(extra)
-        else:  # e.g. `handlers[0](x)`: keep the raw text, still scan what is inside
+        else:
             self.calls.append(" ".join(self.walker.text(function).split())[:MAX_RAW_CALL_CHARS])
             self._visit(function.child_by_field_name("object") if function.type == "attribute" else function)
         self._visit(node.child_by_field_name("arguments"))

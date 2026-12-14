@@ -25,15 +25,12 @@ load_dotenv(dotenv_path=ENV_FILE, override=False)
 if not all(get_value_from_env(key) for key in ("NEO4J_URI", "NEO4J_USERNAME", "NEO4J_PASSWORD")):
     raise RuntimeError(f"Required Neo4j settings were not loaded from {ENV_FILE}")
 
-# [OPENAI-DISABLED] MODEL = "openai_gpt_4_1_mini"
 MODEL = DEFAULT_LLM_MODEL
 
 
 def test_answer_relevancy():
 
     question = (
-        #"when was ice cream discovered?" # if answer is not in the document and model replies with "I don't know" score will be
-        # 1.0 because the model is being faithful to its own response.
      "What were Apple's opening and closing stock prices on "
      "September 18, 2020?"
 
@@ -45,16 +42,13 @@ def test_answer_relevancy():
         query=question,
         mode="graph_vector",
         credentials=credentials,
-        # [OPENAI-DISABLED] embedding_provider="openai",
         embedding_provider="local",
-        # [OPENAI-DISABLED] embedding_model="text-embedding-3-small",
         embedding_model="BAAI/bge-small-en-v1.5",
         model=MODEL,
     )
 
     actual_answer = result["answer"]
 
-    # Basic failsafe: retrieval must actually return an answer.
     assert actual_answer, "Retrieval returned an empty answer."
 
     test_case = LLMTestCase(
@@ -64,7 +58,6 @@ def test_answer_relevancy():
     )
 
     metric = FaithfulnessMetric(
-        # [OPENAI-DISABLED] model="gpt-4.1-mini",
         model=LLMJudge(MODEL),
         threshold=0.8,
         include_reason=True,
@@ -80,7 +73,6 @@ def test_answer_relevancy():
     print("Score:", metric.score)
     print("Reason:", metric.reason)
 
-    # Actual evaluation fails the test if relevancy is below threshold.
     assert metric.score is not None, "Answer relevancy produced no score."
 
     assert metric.score >= 0.8, (

@@ -26,14 +26,11 @@ load_dotenv(dotenv_path=ENV_FILE, override=False)
 if not all(get_value_from_env(key) for key in ("NEO4J_URI", "NEO4J_USERNAME", "NEO4J_PASSWORD")):
     raise RuntimeError(f"Required Neo4j settings were not loaded from {ENV_FILE}")
 
-# [OPENAI-DISABLED] MODEL = "openai_gpt_4_1_mini"
 MODEL = DEFAULT_LLM_MODEL
 
 def test_hallucinations():
 
     question = (
-        # "What was the lowest recorded closing price of "
-        # "Apple's stock during the pandemic, and on what date did it occur?"
         "Where is america?"
     )
 
@@ -43,11 +40,8 @@ def test_hallucinations():
         query=question,
         mode="graph_vector",
         credentials=credentials,
-        # [OPENAI-DISABLED] embedding_provider="openai",
         embedding_provider="local",
-        # [OPENAI-DISABLED] embedding_model="text-embedding-3-small",
         embedding_model="BAAI/bge-small-en-v1.5",
-        # [OPENAI-DISABLED] model="openai_gpt_4_1_mini",
         model=DEFAULT_LLM_MODEL,
     )
 
@@ -60,7 +54,6 @@ def test_hallucinations():
     )
 
     metric = HallucinationMetric(
-        # [OPENAI-DISABLED] model="gpt-4.1-mini",
         model=LLMJudge(MODEL),
         threshold=0.8,
         include_reason=True,

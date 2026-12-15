@@ -9,26 +9,28 @@ from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterator, List, Optional
+from typing import Callable, Iterator, List, Optional
 
 from ..code_analysis.analyzer import AnalysisReport, FileSummary, risk_level
 from ..code_analysis.context import SymbolContext, build_units, findings_in_unit, needs_review
+from ..code_analysis.dependencies import RULE_ID as DEPENDENCY_RULE, check_dependencies, is_manifest, parse_manifest
 from ..code_analysis.models import SEVERITY_ORDER
 from ..code_analysis.rules import scan_source as run_rules
+from ..code_analysis.secrets import RULE_ID as SECRET_RULE, is_scannable, scan_secrets
 from ..code_analysis.store import save_analysis
 from ..code_parsing.extractor import extract
 from ..code_parsing.language_spec import LANGUAGE_SPECS, get_spec_for_path
 from ..document_sources.errors import SourceError
 from ..document_sources.file_walker import ScanFile, default_include_ext, walk_files
 from ..document_sources.github_repo import fetched_repo, parse_github_url
-from ..document_sources.local_folder import resolve_folder, unpacked_zip
+from ..document_sources.local_folder import allowed_roots, resolve_folder, unpacked_zip
 from ..graphdb.db import Neo4jCredentials, create_graph_database_connection
 from ..graphdb.graphDB_dataAccess import graphDBdataAccess
 from ..llm_setup.llm import get_llm
 from ..llm_setup.metrics import calculate_cost
 from ..shared.constants import (
     ALLOWED_LLM_MODELS, CODE_REVIEW_SYSTEM_PROMPT, DEFAULT_EMBEDDING_MODEL, DEFAULT_EMBEDDING_PROVIDER,
-    DEFAULT_LLM_MODEL, SCAN_DEFAULT_TOKEN_BUDGET, SCAN_MAX_FILES,
+    DEFAULT_LLM_MODEL, SCAN_DEFAULT_TOKEN_BUDGET, SCAN_MAX_FILE_BYTES, SCAN_MAX_FILES,
 )
 from ..shared.logging_setup import progress
 from .ingest import _analyze_if_stale, _hash_file, finalize_graph, ingest
@@ -43,10 +45,16 @@ _OUTPUT_TOKENS_PER_UNIT = 400
 _PROMPT_OVERHEAD_TOKENS = 150
 _VERIFY_FACTOR = 1.3
 _SUMMARY_TOKENS_PER_FILE = 500
+# Lock files of large projects pass the 1 MB cap on source files.
+_MAX_MANIFEST_BYTES = 10 * 1024 * 1024
 
 SET_SCOPE = """
 MATCH (e:__Entity__ {sourceType: 'code'}) WHERE e.file STARTS WITH $prefix
 SET e.scope = $scope
+"""
+DELETE_RULE_FINDINGS = """
+MATCH (f:Finding {rule_id: $rule}) WHERE f.file STARTS WITH $prefix
+DETACH DELETE f
 """
 LIST_DOCUMENTS = "MATCH (d:Document) WHERE d.fileName STARTS WITH $prefix RETURN d.fileName AS name"
 DELETE_DOCUMENT = "MATCH (d:Document {fileName: $name}) DETACH DELETE d"
@@ -71,6 +79,11 @@ class ScanOptions:
     include_docs: bool = False
     summarize: bool = False
     communities: bool = False
+    # Sends package names and versions to osv.dev.
+    check_dependencies: bool = True
+    # True for callers that do not own this machine (the API): local paths must be under SCAN_ALLOWED_ROOTS.
+    restrict_local: bool = False
+    on_progress: Optional[Callable[[str, int, int], None]] = None
 
 
 @dataclass
@@ -100,6 +113,8 @@ class ScanResult:
     rules_only: int = 0
     truncated: bool = False
     budget_exhausted: bool = False
+    dependencies: int = 0
+    unpinned_dependencies: int = 0
     skipped: dict = field(default_factory=dict)
     tokens: int = 0
     cost_usd: float = 0.0
@@ -133,20 +148,38 @@ def _local_prefix(path: Path) -> str:
     return f"local/{path.stem}-{digest}"
 
 
-@contextmanager
-def open_source(target: str, ref: Optional[str] = None) -> Iterator[Source]:
-    """A local folder, a .zip file, or a GitHub URL. Temporary copies are removed on exit."""
+def classify_target(target: str, ref: Optional[str] = None, restrict_local: bool = False) -> str:
+    """"folder", "zip" or "github". Raises SourceError for anything else, or a path the caller may not read.
+    Fetches nothing."""
+    # A network path would make Windows contact that host just by testing whether it exists.
+    if restrict_local and target.strip().startswith(("\\\\", "//")):
+        raise SourceError("path_not_allowed", "Network paths are not allowed")
     path = Path(target).expanduser()
     if path.is_dir():
-        folder = resolve_folder(target, allow_any=True)
+        resolve_folder(target, allow_any=not restrict_local)
+        return "folder"
+    if path.is_file() and path.suffix.lower() == ".zip":
+        if restrict_local and not any(path.resolve().is_relative_to(r) for r in allowed_roots()):
+            raise SourceError("path_not_allowed", "Zip file is outside the allowed scan roots")
+        return "zip"
+    if path.exists():
+        raise SourceError("invalid_url", "A scan needs a folder, a .zip file or a GitHub URL")
+    parse_github_url(target, ref)
+    return "github"
+
+
+@contextmanager
+def open_source(target: str, ref: Optional[str] = None, restrict_local: bool = False) -> Iterator[Source]:
+    """A local folder, a .zip file, or a GitHub URL. Temporary copies are removed on exit."""
+    kind = classify_target(target, ref, restrict_local)
+    path = Path(target).expanduser()
+    if kind == "folder":
+        folder = path.resolve()
         yield Source(folder, folder, _local_prefix(folder), str(folder))
-    elif path.is_file() and path.suffix.lower() == ".zip":
+    elif kind == "zip":
         with unpacked_zip(target) as root:
             yield Source(root, root, _local_prefix(path.resolve()), str(path.resolve()))
-    elif path.exists():
-        raise SourceError("invalid_url", "A scan needs a folder, a .zip file or a GitHub URL")
     else:
-        parse_github_url(target, ref)
         with fetched_repo(target, ref) as repo:
             yield Source(repo.repo_root, repo.scan_root, repo.name_prefix, repo.ref.full_name,
                          repo.commit_sha, repo.ref.subpath)
@@ -227,9 +260,14 @@ async def _preflight(graph, model: str, rules_only: bool) -> None:
         await llm.acomplete("Reply with OK.", "OK", label="preflight")
 
 
+def _scanned_prefix(source: Source) -> str:
+    """Where this scan's files are stored: the whole source, or the subfolder that was asked for."""
+    return f"{source.prefix}/" + (f"{source.subpath.strip('/')}/" if source.subpath else "")
+
+
 def _prune(graph, source: Source, keep: set) -> int:
     """Delete stored files that are no longer in the source."""
-    prefix = f"{source.prefix}/" + (f"{source.subpath.strip('/')}/" if source.subpath else "")
+    prefix = _scanned_prefix(source)
     dao = graphDBdataAccess(graph)
     stale = [r["name"] for r in graph.query(LIST_DOCUMENTS, {"prefix": prefix}) if r["name"] not in keep]
     for name in stale:
@@ -248,6 +286,51 @@ def _save_rules_only(graph, file: ScanFile, name: str, content_hash: str) -> Non
                   RULES_ONLY_MODEL, content_hash)
 
 
+def _check_files(graph, source: Source, options: ScanOptions, result: ScanResult) -> None:
+    """Secrets in non-Python files and vulnerable dependencies. Free: no LLM. Earlier findings of a
+    check are replaced only when it ran over everything, so a failed one loses nothing."""
+    def walk(accept, max_bytes):
+        return walk_files(source.scan_root, accept=accept, max_file_bytes=max_bytes, max_files=options.max_files)
+
+    found: dict = {}
+    replace = []
+
+    secrets = walk(is_scannable, SCAN_MAX_FILE_BYTES)
+    for file in secrets.files:
+        for finding in scan_secrets(_read(file), file.path, _stored_name(source, file)):
+            found.setdefault(finding.file, []).append(finding)
+    if not secrets.truncated:
+        replace.append(SECRET_RULE)
+
+    if options.check_dependencies:
+        manifests = walk(is_manifest, _MAX_MANIFEST_BYTES)
+        dependencies = []
+        complete = not manifests.truncated
+        for file in manifests.files:
+            try:
+                pinned, unpinned = parse_manifest(_read(file), file.path, _stored_name(source, file))
+            except Exception as e:
+                result.errors.append(f"{file.rel}: cannot read dependencies: {e}")
+                complete = False
+                continue
+            dependencies.extend(pinned)
+            result.unpinned_dependencies += unpinned
+        try:
+            for finding in check_dependencies(dependencies) if dependencies else []:
+                found.setdefault(finding.file, []).append(finding)
+            result.dependencies = len({(d.name, d.version) for d in dependencies})
+            if complete:
+                replace.append(DEPENDENCY_RULE)
+        except Exception as e:
+            logger.debug("Dependency check failed", exc_info=True)
+            result.errors.append(f"dependency check failed: {e}")
+
+    for rule in replace:
+        graph.query(DELETE_RULE_FINDINGS, {"rule": rule, "prefix": _scanned_prefix(source)})
+    for name, findings in found.items():
+        save_analysis(graph, AnalysisReport(file=name, findings=findings), RULES_ONLY_MODEL, "")
+
+
 async def scan(
     target: str, model: str, credentials: Neo4jCredentials, options: Optional[ScanOptions] = None,
 ) -> ScanResult:
@@ -256,7 +339,8 @@ async def scan(
     graph = create_graph_database_connection(credentials)
     await _preflight(graph, model, options.rules_only)
 
-    with open_source(target, options.ref) as source:
+    _report(options, "fetching")
+    with open_source(target, options.ref, options.restrict_local) as source:
         walk = _walk(source, options)
         result = ScanResult(source.label, source.prefix, source.commit, files=len(walk.files),
                             truncated=walk.truncated, skipped=dict(walk.skipped))
@@ -272,6 +356,7 @@ async def scan(
         stored = []
         for number, file in enumerate(walk.files, 1):
             progress.info(f"ingest [{number}/{len(walk.files)}] {file.rel}")
+            _report(options, "ingest", number, len(walk.files))
             try:
                 out = await ingest(
                     str(file.path), model, credentials, root_dir=str(source.root), name_prefix=source.prefix,
@@ -295,6 +380,7 @@ async def scan(
             return result
 
         progress.info("linking and indexing")
+        _report(options, "indexing")
         await asyncio.to_thread(graph.query, SET_SCOPE, {"prefix": f"{source.prefix}/", "scope": source.prefix})
         try:
             await finalize_graph(credentials, model, rebuild_communities=options.communities, graph=graph)
@@ -303,6 +389,14 @@ async def scan(
             result.errors.append(f"linking or indexing failed: {e}")
 
         await _analyze(graph, credentials, model, options, names, stored, result)
+
+        progress.info("checking secrets and dependencies")
+        _report(options, "dependencies")
+        try:
+            await asyncio.to_thread(_check_files, graph, source, options, result)
+        except Exception as e:
+            logger.debug("Secret and dependency check failed", exc_info=True)
+            result.errors.append(f"secret and dependency check failed: {e}")
 
         result.findings = await asyncio.to_thread(graph.query, OPEN_FINDINGS, {"prefix": f"{source.prefix}/"})
 
@@ -319,6 +413,7 @@ async def _analyze(graph, credentials, model, options, names, stored, result: Sc
 
     for number, file in enumerate(code, 1):
         name = names[file.path]
+        _report(options, "review", number, len(code))
         content_hash = _hash_file(file.path)
         old_hash, old_model = state.get(name, (None, None))
         if old_hash == content_hash and (old_model == wanted or options.rules_only):
@@ -349,6 +444,11 @@ async def _analyze(graph, credentials, model, options, names, stored, result: Sc
             continue
         result.reviewed += 1
         result.errors.extend(f"{file.rel}: {e}" for e in analysis.get("errors", []))
+
+
+def _report(options: "ScanOptions", stage: str, done: int = 0, total: int = 0) -> None:
+    if options.on_progress:
+        options.on_progress(stage, done, total)
 
 
 def _add_usage(result: ScanResult, metrics: Optional[dict]) -> None:

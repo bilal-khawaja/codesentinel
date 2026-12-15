@@ -6,7 +6,7 @@ import os
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 import pathspec
 
@@ -87,7 +87,9 @@ def walk_files(
     max_file_bytes: int = SCAN_MAX_FILE_BYTES,
     max_files: int = SCAN_MAX_FILES,
     respect_gitignore: bool = True,
+    accept: Optional[Callable[[Path], bool]] = None,
 ) -> WalkResult:
+    """`accept` picks files by itself, lock files included, in place of the extension list."""
     root = Path(root)
     exts = tuple(e.lower() for e in (include_ext or default_include_ext()))
     result = WalkResult()
@@ -117,10 +119,10 @@ def walk_files(
 
         for name in sorted(filenames):
             path = here / name
-            if path.suffix.lower() not in exts:
+            if not (accept(path) if accept else path.suffix.lower() in exts):
                 result.skipped["other_extension"] += 1
                 continue
-            if name in LOCKFILES:
+            if name in LOCKFILES and not accept:
                 result.skipped["lockfile"] += 1
                 continue
             if path.is_symlink():

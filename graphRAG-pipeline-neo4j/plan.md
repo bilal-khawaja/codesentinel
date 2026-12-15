@@ -12,11 +12,15 @@ Update this table with every change.
 | 3 | Scan sources: URL parser, fetch, safe extract, walker + tests | done (not committed) |
 | 4 | `name_prefix` + `defer_finalize` refactor | done (not committed) |
 | 5 | `scan_source` orchestrator, caps, budget, CLI | done, live run on local Neo4j (not committed) |
-| 6 | Thin FastAPI: start scan, status, findings | not started |
-| 7 | Basic UI: findings page | not started |
-| 8 | Sessions: store, history, scope filters, chat | not started |
+| 6 | Thin FastAPI: start scan, status, findings | done, live run on local Neo4j |
+| 7 | Basic UI: findings page | done, live run (Electron app in ../ui) |
+| 7b | One chat page: scan, findings and questions in one place; settings (theme, API key) | done, not tried with a real model answer (not committed) |
+| 8a | Projects: one per repo, chats inside projects | done, type and unit tests only; not yet tried in the app |
+| 8b | Overview page: all projects, cross-project chat | not started |
+| 8c | Sessions: server-side store for projects, chats and history | not started |
 | 9 | Full API + UI | not started |
-| 10 | Secrets + dependency scan | not started |
+| 10 | Secrets + dependency scan | done, checks tested without Neo4j; full scan run pending (not committed) |
+| 11 | JavaScript / TypeScript scanning | not started |
 
 ## LLM and embedding providers
 
@@ -27,13 +31,13 @@ Update this table with every change.
 
 | Have | Missing |
 |------|---------|
-| GraphRAG pipeline: ingest, chunk, embed, communities, retrieval (`pipeline/ingestion`, `retrievals`) | Way to pull a whole repo or project folder in |
-| Python parse (tree-sitter), call/import linking, vuln + bug review, findings in Neo4j (`code_parsing`, `code_analysis`) | Broad-scale scan: orchestration, budgets, repo-level report |
-| Findings agent tools (`retrievals/findings.py`) | Per-chat session state |
-| Offline tests + deepeval harness | HTTP API (no entrypoint today, pipeline is a library) |
-| | UI |
+| GraphRAG pipeline: ingest, chunk, embed, communities, retrieval (`pipeline/ingestion`, `retrievals`) | Projects and an overview across them |
+| Repo, folder and zip scan with token budget; CLI | Languages other than Python |
+| Python parse, call/import linking, vuln + bug review, findings in Neo4j | Server-side chat history |
+| Thin FastAPI: scans, findings, chat; secrets and dependency scan |  |
+| Electron app (`../ui`): one chat page per scan and question | Offline tests (`pipeline/test_pipeline` is deleted in the working tree) |
 
-Build order: **Refactor and logs -> Scan skill -> thin FastAPI -> basic UI -> Sessions and chat.** Each layer is usable and testable before the next exists. The phase sections below keep their original numbering; the order of work is the one in section 6.
+Next build order: **Projects -> Overview -> server-side sessions.** The phase sections below keep their original numbering; the order of work is the one in section 6.
 
 ---
 
@@ -99,17 +103,19 @@ Today the graph is global and the retriever has no chat memory. Need clear separ
 
 | Concept | Lifetime | Stored in |
 |---------|----------|-----------|
+| **Project** (one per repo, what the user sees) | Until deleted | App store first, SQL store in step 8c |
 | **Source** (ingested repo/folder) | Shared, long-lived, keyed `owner/repo@sha` | Neo4j (existing) |
 | **Scan job** | Per run | SQL store |
 | **Session** (chat) | Per conversation | SQL store |
 
-Sessions do not own graph data. They hold a **scope** (which sources they are looking at) and message history. This avoids duplicating a repo per chat and keeps re-scan incremental.
+Sessions do not own graph data. Each session belongs to a project, or to the overview. Its **scope** is that project's source, or all projects, plus the message history. This avoids duplicating a repo per chat and keeps re-scan incremental.
 
 ### 3.1 Store
 
 - SQLite via SQLAlchemy async to start (`pipeline/sessions/`). Swap to Postgres by connection string.
 - Tables:
-  - `sessions(id, owner, title, created_at, last_active, scope_json, model, status)`
+  - `projects(id, owner, name, source_prefix, target, notes, created_at, last_scan_at)`, unique on `(owner, source_prefix)`
+  - `sessions(id, project_id NULL for overview, owner, title, created_at, last_active, scope_json, model, status)`
   - `messages(id, session_id, role, content, tool_calls_json, citations_json, created_at)`
   - `scan_jobs(id, session_id, source, status, progress_json, result_json, created_at, finished_at, error)`
 - Neo4j stays for graph only. Do not put chat history in the graph.
@@ -165,6 +171,8 @@ api/
 | GET | `/scans/{job_id}/events` | SSE progress stream |
 | DELETE | `/scans/{job_id}` | cancel |
 | GET | `/sources` | ingested sources |
+| GET | `/projects/summary` | open findings by severity for each given source prefix (step 8b) |
+| GET, POST, PATCH, DELETE | `/projects[/{id}]` | project records (step 8c) |
 | GET | `/findings` | filter by source, severity, kind, file; paginated |
 | GET | `/findings/{id}` | detail with code context |
 | POST | `/findings/{id}/dismiss` | mark dismissed with reason |
@@ -191,17 +199,46 @@ api/
 
 ## 5. Phase 4: UI
 
-Starts only once the OpenAPI contract is stable.
+Electron app in `../ui` (React, TanStack Router and Query, Tailwind). Scanning, findings and questions all happen in chat: no separate scan or findings pages.
 
-- Stack: React + Vite + TypeScript, generated API client, TanStack Query. (Streamlit is an acceptable throwaway if a demo is needed sooner.)
-- Screens:
-  1. **Sessions sidebar**: list, new, delete.
-  2. **Scan panel**: URL / folder / zip input, live progress, per-file failures.
-  3. **Chat**: streaming answers with clickable finding and code citations.
-  4. **Findings table**: filter by severity, kind, file; detail drawer with code and call context; dismiss.
-  5. **Repo report**: risk level, top files, severity breakdown.
-  6. Optional: graph view of a symbol's neighbors.
-- Auth: API key entry to start.
+### 5.1 Sidebar
+
+```
+Overview
+Projects            [+]
+  cognitiv
+    Chat: auth review
+    Chat: deploy questions
+  codesentinel
+Settings
+```
+
+### 5.2 Projects (step 8a)
+
+- One project per repository or folder, named after it (`cognitiv`). Two repos with the same name show the owner (`bilal-khawaja/cognitiv`).
+- Identity is the source prefix (`owner/repo`, or `local/<folder>-<hash>`), so scanning the same repo again reuses its project.
+- Created two ways: **+** in the sidebar (name field filled from the URL or folder), or automatically when a GitHub URL is pasted into an overview chat.
+- A project holds many chats. Every chat in it is scoped to its repo, so the user never states which repo is meant.
+- Project page: last scan, open findings by severity, **Scan again**, chat list, new chat.
+- Optional **notes** per project ("public API, handles payments"), sent with each question in that project. This is the personal part: answers follow what the user said about their code.
+- A failed or empty scan keeps the project and shows why (for example: no Python files).
+- Delete removes the project and its chats. Findings stay in Neo4j.
+- Existing chats: those with a scanned repo move into a project for it; the rest become overview chats.
+
+### 5.3 Overview (step 8b)
+
+- First entry in the sidebar and the start screen.
+- Top: one row per project with open findings by severity and last scan. Click opens the project.
+- Below: chat about all projects together ("which project is riskiest?", "what mistake do I repeat?", "what should I fix first?").
+- Needs: `GET /projects/summary`, a chat request that takes the list of project prefixes, and an agent tool that returns per-project finding counts and top findings, so answers compare real data instead of guessing.
+- Project names, notes and findings come from the user or from scanned code: render as text, keep delimited as data in prompts.
+
+### 5.4 Storage
+
+- 8a and 8b keep projects and chats in the app's local store: no new backend storage, usable at once.
+- 8c moves them to the SQL store of section 3, so they survive a reinstall and server-side history replaces sending the last 20 messages.
+
+**Done when:** the user can scan two repos, find each as a named project, ask about one without naming it, and ask the overview to compare both.
 
 ---
 
@@ -218,15 +255,20 @@ Status of each step is tracked in section 0.
 | 5 | `scan_source` orchestrator, caps, budget, CLI | medium |
 | 6 | Thin FastAPI (scan, status, findings), keyed by scan job id | small |
 | 7 | Basic findings UI | medium |
-| 8 | Session store + history + scope filters | medium |
+| 8a | Projects in the app: sidebar tree, project page, chat scoping, notes | medium |
+| 8b | Overview page: summary endpoint, compare tool, cross-project chat | medium |
+| 8c | Session store + history + scope filters | medium |
 | 9 | Full FastAPI routes, job runner, SSE, remaining screens | medium |
 | 10 | Secrets + dependency scan | small each |
+| 11 | JavaScript / TypeScript: parser spec, symbol extraction, rules, review prompt | large |
 
 ## 7. Open decisions
 
-1. Languages beyond Python for v1 (JS/TS)?
+1. Languages beyond Python for v1 (JS/TS)? JavaScript repos cannot be scanned today, so this may need to come before step 8a.
 2. Private repos via token in v1, or public only?
 3. Auth beyond a static API key (per-user accounts)?
 4. SQLite vs Postgres from day one (SQLite fine for single instance)?
 5. LLM analysis default: every file, or risky units only (recommend risky only)?
 6. Single-user local tool, or multi-user hosted? This drives auth, quotas, isolation, and whether to build a real queue.
+7. Should deleting a project also delete its findings from Neo4j (needs a new endpoint)?
+8. Are per-project notes wanted, and should there be user-wide notes too?

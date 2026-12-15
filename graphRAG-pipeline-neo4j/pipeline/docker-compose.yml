@@ -1,3 +1,5 @@
+name: graphrag_pipeline_pydantic_ai
+
 services:
   neo4j:
     image: neo4j:5.26-community

@@ -1,6 +1,6 @@
 # GraphRAG Pipeline (Pydantic AI + Neo4j)
 
-A Python package that ingests content into a Neo4j knowledge graph and answers questions over it with retrieval-augmented generation. It is a library: import it from your own code. There is no server or UI.
+A Python package that ingests content into a Neo4j knowledge graph and answers questions over it with retrieval-augmented generation. Use it from the command line, over a small HTTP API, or as a library. The desktop app that uses the API is in [`../ui`](../ui/README.md).
 
 It handles two kinds of source:
 
@@ -93,7 +93,8 @@ A pydantic-ai query agent (`llm_setup/llm.py`, `create_query_agent`) exposes the
 
 ## Scan a repository
 
-Takes a GitHub URL, a local folder or a `.zip`. Python files only.
+Takes a GitHub URL, a local folder or a `.zip`. Code review covers Python only; secrets and dependencies are
+checked in other files too.
 
 ```bash
 just scan https://github.com/owner/repo --dry-run   # estimate tokens, free
@@ -105,6 +106,46 @@ LLM review takes the riskiest files first and stops at `--max-tokens` (default 5
 rest. Unchanged files are not reviewed again. Only risky functions are reviewed unless `--review-all` is given.
 Other options: `--ref`, `--max-files`, `--docs`, `--summaries`, `--communities` (needs Neo4j GDS).
 `GITHUB_TOKEN` in `.env` enables private repositories.
+
+### Secrets and dependencies
+
+Every scan also runs two free checks, without the LLM. Their results are findings like any other.
+
+- **Secrets** (`code_analysis/secrets.py`): credentials in `.env`, YAML, JSON, TOML, scripts and other non-Python
+  text files. Python files are covered by the rule scan. A finding records the file, line and name, never the value,
+  and these files are not ingested or sent to the LLM. Files in `.gitignore` are skipped.
+- **Dependencies** (`code_analysis/dependencies.py`): known vulnerabilities in Python packages, looked up in
+  [OSV](https://osv.dev). Reads `uv.lock`, `poetry.lock`, `Pipfile.lock`, `requirements*.txt` and `pyproject.toml`.
+  Only exact versions can be checked; ranges such as `flask>=2.0` are counted and skipped.
+
+**The dependency check sends package names and versions to osv.dev**, private package names included. Turn it off
+with `--no-deps`, or `"check_dependencies": false` in the API.
+
+A repository with no Python files fails before either check runs. JavaScript dependencies are not checked.
+
+## HTTP API
+
+Set `API_KEY` (16+ characters) in `pipeline/.env`, then:
+
+```bash
+just serve      # http://127.0.0.1:8000, docs at /docs
+```
+
+Send the key as `X-API-Key`. Local folders can be scanned only under `SCAN_ALLOWED_ROOTS`.
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| POST | `/scans` | `{"target": "https://github.com/owner/repo"}`, returns a job id |
+| GET | `/scans`, `/scans/{id}` | status, progress, result |
+| DELETE | `/scans/{id}` | cancel a scan |
+| GET | `/scans/{id}/findings` | findings of the scanned repository |
+| GET | `/findings?source=owner/repo` | filter by `severity`, `kind`, `status`, `file`; `limit`, `offset` |
+| GET | `/findings/{id}` | detail with code |
+| POST | `/chat` | ask about scanned code; the client sends the history |
+| GET | `/health`, `/ready` | no key needed |
+
+Scans run one at a time. Jobs are kept in memory and forgotten on restart; findings stay in Neo4j.
+Finding text comes from untrusted code: show it as text, never as HTML.
 
 ## Status and what is left
 
@@ -121,10 +162,13 @@ Other options: `--ref`, `--max-files`, `--docs`, `--summaries`, `--communities` 
 | Detector phase 5: agent tools for findings | Done |
 | Detector phase 6: accuracy evaluation | Done |
 | Repository scan | Done |
+| HTTP API: scans, findings, chat | Done |
+| Secrets and dependency check | Done, not yet tried in a full scan |
+| Server-side sessions | Not started |
 | Languages other than Python | Not started |
 
 **Known limits**
-- Python only.
+- Code review is Python only.
 - A variable's type is not tracked, so `x = Gateway(); x.charge()` stays as text and creates no edge.
 - Definitions inside module-level `if` or `try` blocks are skipped.
 - Review of one function can miss problems that span modules. A call graph and call paths give it context, but this is not true taint analysis.
@@ -238,8 +282,9 @@ Other options: `--ref`, `--max-files`, `--docs`, `--summaries`, `--communities` 
 
 ```text
 pipeline/
+├── api/                 HTTP API: scans, findings, chat
 ├── chunking/            token-window chunking
-├── code_analysis/       vulnerability and bug detection: rules, reviewer, verification, storage
+├── code_analysis/       rules, reviewer, verification, secrets, dependencies, storage
 ├── code_parsing/        tree-sitter extractor, chunker, graph builder, resolver, linker, summarizer
 ├── communities/         Leiden communities, summaries, embeddings
 ├── document_sources/    file, web page and Wikipedia loaders
@@ -251,19 +296,13 @@ pipeline/
 ├── relationships/       chunk links and chunk embeddings
 ├── retrievals/          retrieval modes, agent retrievers, code lookups
 ├── shared/              constants, prompts, tracing
-├── test_pipeline/code/  offline tests for the code features
 ├── docker-compose.yml   local Neo4j (APOC + GDS)
 └── example.env
 ```
 
 ## Testing
 
-```bash
-uv run pytest pipeline/test_pipeline/code
-```
-
-Or `just test-code`. These tests need no Neo4j and no API key. A scripted fake LLM and pydantic-ai's `TestModel` stand in for the model, and a recording fake stands in for the graph. They cover parsing, chunking, edges, cross-file resolution, the rule scan, review verification, metrics and storage queries.
-
-They check our own logic, not the model's judgment. Model quality is what the phase 6 evaluation is for.
+The backend has no automated tests at the moment. The desktop app has some: `just test-ui` (needs bun) and
+`just ui-typecheck`.
 
 The `model_evaluation/` checks (including `code_callers_eval.py`) need a running Neo4j and valid model keys.

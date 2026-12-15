@@ -64,6 +64,9 @@ def format_scan(result) -> str:
         f"{result.rules_only} rule scan only",
         f"tokens: {result.tokens:,} (about ${result.cost_usd:.4f})",
     ]
+    if result.dependencies or result.unpinned_dependencies:
+        lines.append(f"dependencies: {result.dependencies} checked, "
+                     f"{result.unpinned_dependencies} without an exact version")
     if result.budget_exhausted:
         lines.append("token budget reached: run again to review the remaining files")
     if result.truncated:

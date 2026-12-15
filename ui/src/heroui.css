@@ -1,0 +1,105 @@
+/*
+ * HeroUI's input, textarea and button only. Its full stylesheet redefines --muted, --accent and others
+ * that the rest of the app uses, so the few things these need are defined here.
+ */
+@import "@heroui/styles/components/input.css" layer(components);
+@import "@heroui/styles/components/textarea.css" layer(components);
+@import "@heroui/styles/components/button.css" layer(components);
+
+:root {
+    /* The primary action colour: HeroUI's blue. */
+    --brand: oklch(0.6204 0.195 253.83);
+    --field-background: #ffffff;
+    --field-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 1px 3px 0 rgba(0, 0, 0, 0.08);
+}
+
+.dark {
+    --field-background: oklch(0.23 0 0);
+    --field-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+@theme inline {
+    --color-field: var(--field-background);
+    --color-field-hover: color-mix(in oklab, var(--field-background) 94%, var(--foreground));
+    --color-field-foreground: var(--foreground);
+    --color-field-placeholder: var(--muted-foreground);
+    --radius-field: 0.75rem;
+    --shadow-field: var(--field-shadow);
+    --ease-smooth: ease;
+}
+
+/* What HeroUI's variables of the same names would hold. */
+.input,
+.textarea {
+    --field-foreground: var(--foreground);
+    --field-focus: var(--field-background);
+    --field-border: transparent;
+    --field-border-hover: transparent;
+    --field-border-focus: transparent;
+    --border-width-field: 0px;
+}
+
+@utility status-focused-field {
+    box-shadow: 0 0 0 1px var(--ring);
+}
+
+@utility status-invalid-field {
+    box-shadow: 0 0 0 1px var(--destructive);
+}
+
+@utility status-disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+    pointer-events: none;
+}
+
+/* HeroUI's --accent is its brand colour and --default its grey. Set on the button only. */
+.button {
+    --cursor-interactive: pointer;
+    --default: var(--secondary);
+    --default-hover: var(--muted);
+    --default-foreground: var(--foreground);
+}
+
+.button--primary {
+    --accent: var(--brand);
+    --accent-hover: color-mix(in oklab, var(--accent) 80%, black);
+    --accent-foreground: white;
+}
+
+/* The black button; lighter on hover, since black cannot get darker. */
+.button.button--black {
+    --button-bg: #000000;
+    --button-bg-hover: #333333;
+    --button-bg-pressed: #333333;
+    --button-fg: #ffffff;
+}
+
+/* Black would vanish on the dark background, so there it is white. */
+.dark .button.button--black {
+    --button-bg: #ffffff;
+    --button-bg-hover: #d4d4d4;
+    --button-bg-pressed: #d4d4d4;
+    --button-fg: #000000;
+}
+
+/* HeroUI already transitions transform, so the growth is smooth. */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .button:not(:disabled):hover {
+        transform: scale(1.05);
+    }
+}
+
+@utility status-focused {
+    box-shadow: 0 0 0 2px var(--ring);
+}
+
+@utility status-pending {
+    pointer-events: none;
+    opacity: 0.5;
+}
+
+@utility no-highlight {
+    -webkit-tap-highlight-color: transparent;
+}
+

@@ -3,12 +3,16 @@ set windows-shell := ["powershell.exe", "-NoLogo", "-Command"]
 run:
     uv sync
     docker compose -f pipeline/docker-compose.yml up -d
+    just ui-install
 
 ingest *args:
     uv run python -m pipeline.cli ingest {{args}}
 
 scan *args:
     uv run python -m pipeline.cli scan {{args}}
+
+serve *args:
+    uv run python -m pipeline.cli serve {{args}}
 
 ask *args:
     uv run python -m pipeline.cli ask {{args}}
@@ -38,4 +42,37 @@ test-file file *args:
 eval-code *args:
     uv run python -m pipeline.code_analysis.evaluation {{args}}
 
+# Neo4j, then API and desktop app together. Ctrl+C stops API and app; Neo4j keeps running.
+dev: neo4j apps
 
+# Returns once Neo4j is healthy.
+neo4j:
+    docker compose -f pipeline/docker-compose.yml up -d --wait
+
+[private]
+[parallel]
+apps: serve ui
+
+[working-directory: '../ui']
+ui-install:
+    npm install
+
+[working-directory: '../ui']
+ui:
+    npm start
+
+[working-directory: '../ui']
+ui-typecheck:
+    npm run typecheck
+
+[working-directory: '../ui']
+test-ui:
+    npm test
+
+[working-directory: '../ui']
+ui-package:
+    npm run package
+
+[working-directory: '../ui']
+ui-make:
+    npm run make

@@ -157,6 +157,13 @@ class LLMHandle:
         self._record(result, label, started)
         return result
 
+    async def arun_agent(self, agent, prompt: str, label: str = "agent"):
+        """run_agent() for async callers: cancelling the task stops the model calls."""
+        started = time.perf_counter()
+        result = await _run_with_backoff(agent.run, prompt)
+        self._record(result, label, started)
+        return result
+
     def create_query_agent(self):
 
         from ..retrievals.retrieve import community_retriever, data_retriever, symbol_lookup, symbol_neighbors

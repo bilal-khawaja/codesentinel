@@ -3,6 +3,7 @@
     python -m pipeline.cli scan https://github.com/owner/repo --dry-run
     python -m pipeline.cli scan C:/path/to/project
     python -m pipeline.cli ingest app.py db.py
+    python -m pipeline.cli serve
     python -m pipeline.cli ask "which functions build SQL from user input?"
 
 Add --verbose to see every log message in the terminal."""
@@ -48,7 +49,8 @@ async def _ingest_files(paths, model, root_dir) -> int:
 def _scan(args) -> int:
     options = ScanOptions(
         ref=args.ref, token_budget=args.max_tokens, max_files=args.max_files, review_all=args.review_all,
-        rules_only=args.rules_only, include_docs=args.docs, summarize=args.summaries, communities=args.communities,
+        rules_only=args.rules_only, include_docs=args.docs,
+        check_dependencies=not args.no_deps, summarize=args.summaries, communities=args.communities,
     )
     if args.dry_run:
         print(format_estimate(estimate(args.target, args.model, options), args.max_tokens))
@@ -56,6 +58,17 @@ def _scan(args) -> int:
     result = asyncio.run(scan(args.target, args.model, get_neo4j_credentials(), options))
     print("\n" + format_scan(result))
     return 1 if result.status == "failed" else 0
+
+
+def _serve(args) -> int:
+    import uvicorn
+
+    from .api.main import create_app
+
+    app = create_app()
+    progress.info(f"API on http://{args.host}:{args.port} (docs at /docs)")
+    uvicorn.run(app, host=args.host, port=args.port, log_config=None)
+    return 0
 
 
 def main(argv=None) -> int:
@@ -79,9 +92,15 @@ def main(argv=None) -> int:
     scan_parser.add_argument("--ref", help="branch, tag or commit of a GitHub repository")
     scan_parser.add_argument("--review-all", action="store_true", help="review every function, not only risky ones")
     scan_parser.add_argument("--rules-only", action="store_true", help="free rule scan, no LLM")
+    scan_parser.add_argument("--no-deps", action="store_true",
+                             help="skip the dependency check (it sends package names and versions to osv.dev)")
     scan_parser.add_argument("--docs", action="store_true", help="also ingest .md/.rst files (costs more tokens)")
     scan_parser.add_argument("--summaries", action="store_true", help="LLM summaries of functions (more tokens)")
     scan_parser.add_argument("--communities", action="store_true", help="community detection (needs Neo4j GDS)")
+
+    serve_parser = commands.add_parser("serve", parents=[common], help="run the HTTP API")
+    serve_parser.add_argument("--host", default="127.0.0.1", help="default: %(default)s")
+    serve_parser.add_argument("--port", type=int, default=8000)
 
     ask_parser = commands.add_parser("ask", parents=[common], help="ask a question about what was ingested")
     ask_parser.add_argument("question")
@@ -95,6 +114,8 @@ def main(argv=None) -> int:
     try:
         if args.command == "ingest":
             code = asyncio.run(_ingest_files(args.paths, args.model, args.root))
+        elif args.command == "serve":
+            code = _serve(args)
         elif args.command == "scan":
             code = _scan(args)
         else:

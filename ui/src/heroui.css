@@ -1,10 +1,14 @@
 /*
- * HeroUI's input, textarea and button only. Its full stylesheet redefines --muted, --accent and others
+ * HeroUI's input, textarea, button and alert dialog only. Its full stylesheet redefines --muted, --accent and others
  * that the rest of the app uses, so the few things these need are defined here.
  */
 @import "@heroui/styles/components/input.css" layer(components);
 @import "@heroui/styles/components/textarea.css" layer(components);
 @import "@heroui/styles/components/button.css" layer(components);
+/* Before the dialog, whose close trigger must override the button's `position: relative`. */
+@import "@heroui/styles/components/close-button.css" layer(components);
+@import "@heroui/styles/components/alert-dialog.css" layer(components);
+@import "@heroui/styles/base/overlay-motion.css";
 
 :root {
     /* The primary action colour: HeroUI's blue. */
@@ -26,6 +30,22 @@
     --radius-field: 0.75rem;
     --shadow-field: var(--field-shadow);
     --ease-smooth: ease;
+    /* Named by the dialog styles; --default and --default-hover are set per component below. */
+    --color-default: var(--default);
+    --color-default-hover: var(--default-hover);
+    --color-accent-soft: var(--accent);
+    --color-accent-soft-foreground: var(--accent-foreground);
+    --color-success-soft: var(--secondary);
+    --color-success-soft-foreground: var(--foreground);
+    --color-warning-soft: var(--secondary);
+    --color-warning-soft-foreground: var(--foreground);
+    --ease-out-quad: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+    --ease-out-quart: cubic-bezier(0.165, 0.84, 0.44, 1);
+    --color-overlay: var(--popover);
+    --color-backdrop: rgba(0, 0, 0, 0.5);
+    --shadow-overlay: 0 14px 28px rgba(0, 0, 0, 0.12), 0 0 0 1px var(--border);
+    --color-danger-soft: color-mix(in oklab, var(--destructive) 15%, transparent);
+    --color-danger-soft-foreground: var(--destructive);
 }
 
 /* What HeroUI's variables of the same names would hold. */
@@ -67,6 +87,30 @@
     --accent-foreground: white;
 }
 
+.button--danger {
+    --danger: var(--destructive);
+    --danger-hover: color-mix(in oklab, var(--destructive) 85%, black);
+    --danger-foreground: white;
+}
+
+.alert-dialog__backdrop {
+    --z-index-overlay: 100000;
+    /* The window's drag areas underneath must not swallow clicks. */
+    -webkit-app-region: no-drag;
+}
+
+/* HeroUI's --muted is a text colour; the app's is a background. */
+.alert-dialog__body {
+    --muted: var(--muted-foreground);
+}
+
+.close-button {
+    --cursor-interactive: pointer;
+    --default: var(--secondary);
+    --default-hover: var(--accent);
+    --muted: var(--muted-foreground);
+}
+
 /* The black button; lighter on hover, since black cannot get darker. */
 .button.button--black {
     --button-bg: #000000;
@@ -97,6 +141,10 @@
 @utility status-pending {
     pointer-events: none;
     opacity: 0.5;
+}
+
+@utility scrollbar {
+    scrollbar-width: thin;
 }
 
 @utility no-highlight {

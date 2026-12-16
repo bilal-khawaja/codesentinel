@@ -13,11 +13,11 @@ from typing import Callable, Iterator, List, Optional
 
 from ..code_analysis.analyzer import AnalysisReport, FileSummary, risk_level
 from ..code_analysis.context import SymbolContext, build_units, findings_in_unit, needs_review
-from ..code_analysis.dependencies import RULE_ID as DEPENDENCY_RULE, check_dependencies, is_manifest, parse_manifest
+from ..code_analysis.dependencies import RULE_ID as DEPENDENCY_RULE, check_dependencies, is_manifest, parse_manifest, read_packages
 from ..code_analysis.models import SEVERITY_ORDER
 from ..code_analysis.rules import scan_source as run_rules
 from ..code_analysis.secrets import RULE_ID as SECRET_RULE, is_scannable, scan_secrets
-from ..code_analysis.store import save_analysis
+from ..code_analysis.store import save_analysis, save_packages
 from ..code_parsing.extractor import extract
 from ..code_parsing.language_spec import LANGUAGE_SPECS, get_spec_for_path
 from ..document_sources.errors import SourceError
@@ -302,19 +302,29 @@ def _check_files(graph, source: Source, options: ScanOptions, result: ScanResult
     if not secrets.truncated:
         replace.append(SECRET_RULE)
 
+    # Versions are always recorded: it is local. Only the OSV lookup below is optional.
+    manifests = walk(is_manifest, _MAX_MANIFEST_BYTES)
+    packages, dependencies, parsed = [], [], []
+    unpinned_total = 0
+    complete = not manifests.truncated
+    for file in manifests.files:
+        name = _stored_name(source, file)
+        try:
+            text = _read(file)
+            entries = read_packages(text, file.path, name)
+            pinned, unpinned = parse_manifest(text, file.path, name)
+        except Exception as e:
+            result.errors.append(f"{file.rel}: cannot read dependencies: {e}")
+            complete = False
+            continue
+        parsed.append(name)
+        packages.extend(entries)
+        dependencies.extend(pinned)
+        unpinned_total += unpinned
+    save_packages(graph, packages, parsed, _scanned_prefix(source) if complete else None)
+
     if options.check_dependencies:
-        manifests = walk(is_manifest, _MAX_MANIFEST_BYTES)
-        dependencies = []
-        complete = not manifests.truncated
-        for file in manifests.files:
-            try:
-                pinned, unpinned = parse_manifest(_read(file), file.path, _stored_name(source, file))
-            except Exception as e:
-                result.errors.append(f"{file.rel}: cannot read dependencies: {e}")
-                complete = False
-                continue
-            dependencies.extend(pinned)
-            result.unpinned_dependencies += unpinned
+        result.unpinned_dependencies = unpinned_total
         try:
             for finding in check_dependencies(dependencies) if dependencies else []:
                 found.setdefault(finding.file, []).append(finding)

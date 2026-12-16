@@ -10,7 +10,9 @@ services:
       - "7687:7687"
     environment:
       NEO4J_AUTH: neo4j/testpassword
-      NEO4J_PLUGINS: '["apoc","graph-data-science"]'
+      # graph-data-science is not listed: its jar is kept in the neo4j_plugins volume, so it isn't re-downloaded on every start.
+      # On a new or wiped volume, add "graph-data-science" here for one start, then remove it.
+      NEO4J_PLUGINS: '["apoc"]'
       NEO4J_apoc_export_file_enabled: "true"
       NEO4J_apoc_import_file_enabled: "true"
       NEO4J_apoc_import_file_use__neo4j__config: "true"
@@ -29,7 +31,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 12
-      start_period: 30s
+      start_period: 600s
 
 volumes:
   neo4j_data:

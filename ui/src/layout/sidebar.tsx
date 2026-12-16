@@ -1,6 +1,7 @@
 import { Link, useLocation, useNavigate } from '@tanstack/react-router';
 import { ChevronRight, FolderGit2, LayoutDashboard, Plus, Settings, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
+import wordmark from '@/assets/codesentinel-wordmark.png';
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible';
 import {
     Sidebar,
@@ -65,7 +66,15 @@ export function AppSidebar() {
 
     return (
         <Sidebar className="overflow-hidden rounded-r-2xl border-y">
-            <SidebarHeader className="px-4 pt-4 pb-8 text-sm font-semibold [-webkit-app-region:drag]">CodeSentinel</SidebarHeader>
+            <SidebarHeader className="px-4 pt-4 pb-8 [-webkit-app-region:drag]">
+                {/* Used as a mask, so the one image is black in light mode and white in dark mode. */}
+                <div
+                    role="img"
+                    aria-label="CodeSentinel"
+                    className="aspect-[742/62] w-28 min-[1000px]:w-36 bg-black [mask-size:contain] [mask-repeat:no-repeat] dark:bg-white"
+                    style={{ maskImage: `url("${wordmark}")` }}
+                />
+            </SidebarHeader>
             <SidebarContent className="gap-0">
                 <SidebarGroup className="py-0.5">
                     <SidebarGroupContent>

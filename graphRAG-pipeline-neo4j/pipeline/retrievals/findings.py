@@ -179,6 +179,40 @@ def security_summary(graph, file: Optional[str] = None, limit: int = DEFAULT_LIM
     return "\n".join(lines + [NOT_PROOF])
 
 
+PACKAGES_QUERY = """
+MATCH (p:PackageVersion)
+WHERE ($file IS NULL OR p.file STARTS WITH $file)
+  AND ($name IS NULL OR toLower(p.name) CONTAINS $name)
+  AND (NOT $direct_only OR coalesce(p.direct, true))
+WITH p ORDER BY CASE WHEN toLower(p.name) = $name THEN 0 ELSE 1 END,
+     CASE WHEN coalesce(p.direct, true) THEN 0 ELSE 1 END, toLower(p.name), p.file
+WITH collect(p {.name, .version, .spec, .ecosystem, .direct, .file, .line}) AS rows
+RETURN size(rows) AS total, rows[0..$limit] AS rows
+"""
+MAX_PACKAGES = 200
+
+
+def list_dependencies(graph, name: Optional[str] = None, file: Optional[str] = None,
+                      direct_only: bool = False) -> str:
+    name = name.strip().lower() if name else None
+    if name and not name.startswith("@"):  # PyPI names are stored with "-" for "_" and "."
+        name = re.sub(r"[_]", "-", name)
+    found = graph.query(PACKAGES_QUERY, {"name": name, "file": file, "direct_only": direct_only,
+                                         "limit": MAX_PACKAGES})[0]
+    if not found["total"]:
+        return ("No matching package in any scanned manifest. Manifests are recorded by a repository scan; "
+                "this does not prove the project does not use it.")
+    lines = []
+    for r in found["rows"]:
+        version = r["version"] or "no exact version"
+        declared = f" | declared {r['spec']}" if r.get("spec") else ""
+        kind = {True: "direct", False: "indirect", None: "direct or indirect unknown"}[r.get("direct")]
+        lines.append(f"{r['name']} | {version}{declared} | {r['ecosystem']} | {kind} | {r['file']}:{r['line']}")
+    head = f"{found['total']} manifest entries" + (
+        f", showing {len(lines)} (narrow with name, file or direct_only)" if found["total"] > len(lines) else "") + ":"
+    return head + "\n" + untrusted("\n".join(lines))
+
+
 def _graph():
     return create_graph_database_connection(get_neo4j_credentials())
 
@@ -193,6 +227,10 @@ def get_finding_tool(finding_id: str) -> str:
 
 def search_findings_tool(query: str, **kw) -> str:
     return search_findings(_graph(), query, **kw)
+
+
+def list_dependencies_tool(**kw) -> str:
+    return list_dependencies(_graph(), **kw)
 
 
 def security_summary_tool(**kw) -> str:

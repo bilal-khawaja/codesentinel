@@ -1,8 +1,7 @@
-import { Button as HeroButton, TextArea } from '@heroui/react';
+import { AlertDialog, Button as HeroButton, TextArea } from '@heroui/react';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { RefreshCw, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -49,7 +48,6 @@ function ProjectPage() {
     };
 
     const remove = () => {
-        if (!window.confirm(`Delete ${project.name} and its ${own.length} sessions? This cannot be undone.`)) return;
         useChatStore.getState().removeProject(projectId);
         void navigate({ to: '/' });
     };
@@ -64,9 +62,36 @@ function ProjectPage() {
                             <HeroButton size="sm" variant="outline" className="button--black h-7 gap-1.5 px-2.5 text-xs [&_svg]:size-3.5" isDisabled={scanning} onPress={scanAgain}>
                                 <RefreshCw /> Scan again
                             </HeroButton>
-                            <Button size="sm" variant="ghost" className="h-7 gap-1.5 px-2 text-xs text-destructive [&_svg]:size-3.5" onClick={remove}>
-                                <Trash2 /> Delete
-                            </Button>
+                            <AlertDialog>
+                                <HeroButton size="sm" variant="ghost" className="h-7 gap-1.5 px-2 text-xs text-destructive [&_svg]:size-3.5">
+                                    <Trash2 /> Delete
+                                </HeroButton>
+                                <AlertDialog.Backdrop>
+                                    <AlertDialog.Container>
+                                        <AlertDialog.Dialog className="sm:max-w-[400px]">
+                                            <AlertDialog.CloseTrigger />
+                                            <AlertDialog.Header>
+                                                <AlertDialog.Icon status="danger" />
+                                                <AlertDialog.Heading>Delete project permanently?</AlertDialog.Heading>
+                                            </AlertDialog.Header>
+                                            <AlertDialog.Body>
+                                                <p className="break-words">
+                                                    This will permanently delete <strong>{displayName(project, projects)}</strong> and its{' '}
+                                                    {own.length} {own.length === 1 ? 'session' : 'sessions'}. This action cannot be undone.
+                                                </p>
+                                            </AlertDialog.Body>
+                                            <AlertDialog.Footer>
+                                                <HeroButton slot="close" variant="tertiary">
+                                                    Cancel
+                                                </HeroButton>
+                                                <HeroButton slot="close" variant="danger" onPress={remove}>
+                                                    Delete Project
+                                                </HeroButton>
+                                            </AlertDialog.Footer>
+                                        </AlertDialog.Dialog>
+                                    </AlertDialog.Container>
+                                </AlertDialog.Backdrop>
+                            </AlertDialog>
                         </div>
                     </div>
                     <p className="break-all font-mono text-xs text-muted-foreground">{project.target}</p>

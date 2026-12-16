@@ -13,6 +13,7 @@ replaces the file's earlier findings. Dismissed rule findings are kept with stat
 and the reason, so the audit trail shows what the LLM judged a false positive."""
 import logging
 import uuid
+from dataclasses import asdict
 from typing import List, Optional
 
 from ..graphdb.db import execute_graph_query, get_value_from_env, load_embedding_model
@@ -63,6 +64,26 @@ MATCH (m:__Entity__ {id: $file, type: 'Module'})
 SET m.security_summary = $summary, m.risk_level = $risk_level, m.findings_count = $count,
     m.analyzed_hash = $content_hash, m.analyzed_at = timestamp(), m.analysis_model = $model
 """
+
+
+DELETE_PACKAGES = """
+MATCH (p:PackageVersion) WHERE p.file IN $files OR p.file STARTS WITH $prefix
+DELETE p
+"""
+
+WRITE_PACKAGES = """
+UNWIND $rows AS row
+CREATE (p:PackageVersion)
+SET p = row
+"""
+
+
+def save_packages(graph, packages: list, files: List[str], prefix: Optional[str] = None) -> None:
+    """Replace the recorded packages of the parsed manifests, or of everything under `prefix`
+    (which also drops manifests that no longer exist)."""
+    execute_graph_query(graph, DELETE_PACKAGES, {"files": files, "prefix": prefix})
+    if packages:
+        execute_graph_query(graph, WRITE_PACKAGES, {"rows": [asdict(p) for p in packages]})
 
 
 def save_analysis(

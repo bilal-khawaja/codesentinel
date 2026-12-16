@@ -121,7 +121,12 @@ Every scan also runs two free checks, without the LLM. Their results are finding
 **The dependency check sends package names and versions to osv.dev**, private package names included. Turn it off
 with `--no-deps`, or `"check_dependencies": false` in the API.
 
-A repository with no Python files fails before either check runs. JavaScript dependencies are not checked.
+Every scan also records the packages and versions named in those files, plus `package.json` and
+`package-lock.json`, so chat can answer version questions. This stays local and runs even with `--no-deps`.
+`yarn.lock` and `pnpm-lock.yaml` are not read.
+
+A repository with no Python files fails before any of this runs. JavaScript packages are not checked for
+vulnerabilities.
 
 ## HTTP API
 

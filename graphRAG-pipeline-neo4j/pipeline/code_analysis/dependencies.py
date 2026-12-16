@@ -8,7 +8,7 @@ import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 import requests
 
@@ -23,6 +23,8 @@ BATCH = 500
 MAX_ADVISORIES = 300
 
 LOCK_FILES = ("uv.lock", "poetry.lock", "Pipfile.lock")
+NPM_FILES = ("package.json", "package-lock.json")
+_NPM_EXACT = re.compile(r"^=?v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?)$")
 _REQUIREMENTS = re.compile(r"^requirements.*\.txt$|^.*requirements\.txt$", re.I)
 _REQUIREMENT = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*(.*)$")
 _PIN = re.compile(r"^===?\s*([A-Za-z0-9.!+_-]+)$")
@@ -37,8 +39,24 @@ class Dependency:
     line: int
 
 
+@dataclass(frozen=True)
+class Package:
+    """One entry of a manifest, as written there."""
+    name: str
+    version: str  # exact version, "" when the manifest only gives a range
+    spec: str  # the range or pin as declared, "" for a lock entry
+    file: str
+    line: int
+    ecosystem: str = "PyPI"
+    direct: Optional[bool] = None  # None when the manifest does not say
+
+
 def is_manifest(path: Path) -> bool:
-    return path.name in LOCK_FILES or path.name == "pyproject.toml" or bool(_REQUIREMENTS.match(path.name))
+    return path.name in LOCK_FILES + NPM_FILES or path.name == "pyproject.toml" or _is_requirements(path)
+
+
+def _is_requirements(path: Path) -> bool:
+    return bool(_REQUIREMENTS.match(path.name)) or (path.suffix == ".txt" and path.parent.name == "requirements")
 
 
 def _normalized(name: str) -> str:
@@ -60,48 +78,107 @@ def _requirement(spec: str) -> Tuple[str, str]:
     return _normalized(name), pin.group(1) if pin and "*" not in rest else ""
 
 
-def parse_manifest(text: str, path: Path, name: str) -> Tuple[List[Dependency], int]:
-    """The pinned dependencies of one manifest, and how many entries had no exact version."""
+def read_packages(text: str, path: Path, name: str) -> List[Package]:
+    """Every package one manifest names, with its exact version or the declared range."""
     lines = text.splitlines()
-    pinned: List[Dependency] = []
-    unpinned = 0
+    packages: List[Package] = []
 
-    def add(package: str, version: str, line: int) -> None:
-        nonlocal unpinned
-        if version:
-            pinned.append(Dependency(_normalized(package), version, name, line))
-        else:
-            unpinned += 1
+    def add(package: str, version: str, spec: str, line: int, direct: Optional[bool] = True,
+            ecosystem: str = "PyPI") -> None:
+        if ecosystem == "PyPI":
+            package = _normalized(package)
+        packages.append(Package(package, version, spec, name, line, ecosystem, direct))
+
+    def add_requirement(requirement: str, line: int) -> None:
+        package, version = _requirement(requirement)
+        if package:
+            spec = requirement.split("#", 1)[0].split(" --", 1)[0].strip().rstrip("\\").strip()
+            add(package, version, spec, line)
+
+    def add_runtime(runtime: str, spec: str, needle: str, ecosystem: str = "PyPI") -> None:
+        exact = _NPM_EXACT.match(spec)
+        add(runtime, exact.group(1) if exact else "", spec, _line_of(lines, needle), ecosystem=ecosystem)
 
     if path.name in ("uv.lock", "poetry.lock"):
-        for package in tomllib.loads(text).get("package", []):
-            source = package.get("source", {})
-            if "editable" in source or "virtual" in source or "version" not in package:
+        data = tomllib.loads(text)
+        entries = data.get("package", [])
+        roots = [e for e in entries if {"editable", "virtual"} & set(e.get("source", {}))]
+        direct = set()
+        for root in roots:
+            groups = [root.get("dependencies", []), *root.get("optional-dependencies", {}).values(),
+                      *root.get("dev-dependencies", {}).values()]
+            direct |= {_normalized(d["name"]) for group in groups for d in group}
+        if "requires-python" in data:
+            add_runtime("python", data["requires-python"], "requires-python")
+        for package in entries:
+            if package in roots or "version" not in package:
                 continue
-            add(package["name"], package["version"], _line_of(lines, f'name = "{package["name"]}"'))
+            add(package["name"], package["version"], "", _line_of(lines, f'name = "{package["name"]}"'),
+                _normalized(package["name"]) in direct if roots else None)
     elif path.name == "Pipfile.lock":
         data = json.loads(text)
         for section in ("default", "develop"):
             for package, entry in data.get(section, {}).items():
-                add(package, str(entry.get("version", "")).lstrip("="), _line_of(lines, f'"{package}"'))
+                add(package, str(entry.get("version", "")).lstrip("="), "", _line_of(lines, f'"{package}"'), None)
     elif path.name == "pyproject.toml":
-        # A lock file next to it lists the same packages with the versions really installed.
-        if any((path.parent / lock).is_file() for lock in LOCK_FILES):
-            return [], 0
-        project = tomllib.loads(text).get("project", {})
-        groups = [project.get("dependencies", []), *project.get("optional-dependencies", {}).values()]
+        data = tomllib.loads(text)
+        project = data.get("project", {})
+        if "requires-python" in project:
+            add_runtime("python", project["requires-python"], "requires-python")
+        groups = [project.get("dependencies", []), *project.get("optional-dependencies", {}).values(),
+                  *data.get("dependency-groups", {}).values()]
         for spec in (spec for group in groups for spec in group):
-            package, version = _requirement(spec)
-            if package:
-                add(package, version, _line_of(lines, spec))
+            if isinstance(spec, str):
+                add_requirement(spec, _line_of(lines, spec))
+        poetry = data.get("tool", {}).get("poetry", {})
+        tables = [poetry.get("dependencies", {}), poetry.get("dev-dependencies", {}),
+                  *(group.get("dependencies", {}) for group in poetry.get("group", {}).values())]
+        for package, value in (item for table in tables for item in table.items()):
+            spec = value.get("version", "") if isinstance(value, dict) else str(value)
+            # Poetry reads a bare version as an exact pin.
+            exact = _PIN.match(spec) or re.match(r"^(\d+\.\d+\.\d+)$", spec)
+            add(package, exact.group(1) if exact and "*" not in spec else "", spec, _line_of(lines, package))
+    elif path.name == "package.json":
+        data = json.loads(text)
+        for runtime, spec in data.get("engines", {}).items():
+            add_runtime(runtime, str(spec), f'"{runtime}"', "npm")
+        for section in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"):
+            for package, spec in data.get(section, {}).items():
+                add_runtime(package, str(spec), f'"{package}"', "npm")
+    elif path.name == "package-lock.json":
+        data = json.loads(text)
+        installed = data.get("packages")
+        if installed is None:  # lockfileVersion 1
+            for package, entry in data.get("dependencies", {}).items():
+                add(package, entry.get("version", ""), "", 1, None, "npm")
+        else:
+            root = installed.get("", {})
+            direct = {package for section in ("dependencies", "devDependencies", "optionalDependencies")
+                      for package in root.get(section, {})}
+            numbers = {line.strip().split('"')[1]: number for number, line in enumerate(lines, 1)
+                       if line.strip().startswith('"node_modules/')}
+            for key, entry in installed.items():
+                if "node_modules/" not in key or "version" not in entry:
+                    continue
+                package = key.rsplit("node_modules/", 1)[1]
+                add(package, entry["version"], "", numbers.get(key, 1),
+                    package in direct and key == f"node_modules/{package}", "npm")
     else:
         for number, line in enumerate(lines, 1):
             if not line.strip() or line.lstrip().startswith(("#", "-")):
                 continue
-            package, version = _requirement(line)
-            if package:
-                add(package, version, number)
-    return pinned, unpinned
+            add_requirement(line, number)
+    return packages
+
+
+def parse_manifest(text: str, path: Path, name: str) -> Tuple[List[Dependency], int]:
+    """The pinned Python dependencies of one manifest, and how many entries had no exact version."""
+    # A lock file next to pyproject.toml lists the same packages with the versions really installed.
+    if path.name == "pyproject.toml" and any((path.parent / lock).is_file() for lock in LOCK_FILES):
+        return [], 0
+    packages = [p for p in read_packages(text, path, name) if p.ecosystem == "PyPI" and p.name != "python"]
+    pinned = [Dependency(p.name, p.version, p.file, p.line) for p in packages if p.version]
+    return pinned, len(packages) - len(pinned)
 
 
 def _version_key(version: str) -> tuple:

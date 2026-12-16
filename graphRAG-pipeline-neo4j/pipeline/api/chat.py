@@ -18,7 +18,7 @@ def build_prompt(request: ChatRequest) -> str:
     if request.repo:
         prefix = request.repo.strip("/") + "/"
         prompt = (f"The question is about the scanned repository whose files start with `{prefix}`. "
-                  f"Limit findings tools to it (file=\"{prefix}\").\n\n{prompt}")
+                  f"Limit findings and dependency tools to it (file=\"{prefix}\").\n\n{prompt}")
     return prompt
 
 

@@ -5,21 +5,24 @@ import { useState, type FormEvent } from 'react';
 import { Moon, Sun } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
+import { Separator } from '@/components/ui/separator';
+import { SettingsPage } from '@/components/settings-page';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { api, errorText } from '@/lib/tipc-client';
 import { useThemeSetting } from '@/lib/use-theme-setting';
 import type { Settings } from '@/types/api';
 
-export const Route = createFileRoute('/settings')({ component: SettingsPage });
+export const Route = createFileRoute('/settings')({ component: SettingsRoute });
 
-function SettingsPage() {
+function SettingsRoute() {
     const settings = useQuery({ queryKey: ['settings'], queryFn: () => api.getSettings() });
     return (
         <ScrollArea type="auto" className="h-full">
-            <div className="mx-auto flex max-w-md flex-col gap-8 px-6 pb-6">
+            <SettingsPage title="Settings" description="Appearance and access to the API.">
                 <ThemeOption />
+                <Separator />
                 {settings.data && <SettingsForm current={settings.data} />}
-            </div>
+            </SettingsPage>
         </ScrollArea>
     );
 }
@@ -33,8 +36,11 @@ function ThemeOption() {
     const [theme, setTheme] = useThemeSetting();
 
     return (
-        <div className="flex flex-col gap-3">
-            <Label>Theme</Label>
+        <div className="flex items-center justify-between gap-4">
+            <div className="space-y-0.5">
+                <Label>Theme</Label>
+                <p className="text-xs text-muted-foreground">Light or dark.</p>
+            </div>
             <div className="flex gap-2">
                 {THEMES.map(({ value, label, icon: Icon }) => (
                     <Button

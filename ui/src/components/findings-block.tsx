@@ -1,9 +1,11 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
+import { Chip } from '@heroui/react';
 import { ChevronRight } from 'lucide-react';
+import { MarkdownRenderer } from '@/components/markdown-renderer';
+import { StreamingCodeBlock } from '@/components/streaming-code-block';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { Spinner } from '@/components/ui/spinner';
 import { SEVERITY_CLASS } from '@/lib/severity';
 import { api, errorText } from '@/lib/tipc-client';
@@ -13,15 +15,23 @@ import type { Finding, FindingDetail } from '@/types/api';
 const PAGE_SIZE = 10;
 const MAX_SHOWN = 200;
 
-/** A scanned repository's open findings, inside a chat reply. Finding text is untrusted: text only. */
+/** A scanned repository's open findings, inside a chat reply. Finding text is untrusted: the renderer loads no images or links. */
 export function FindingsBlock({ source, jobId }: { source: string; jobId: string }) {
     const [limit, setLimit] = useState(PAGE_SIZE);
-    const [openId, setOpenId] = useState<string | null>(null);
+    const [openIds, setOpenIds] = useState<ReadonlySet<string>>(new Set());
     const page = useQuery({
         queryKey: ['findings', jobId, limit],
         queryFn: () => api.findings({ source, status: 'open', limit }),
         placeholderData: keepPreviousData,
     });
+
+    // Cards open on their own: closing one above would shift the one just clicked.
+    const toggle = (id: string) =>
+        setOpenIds((ids) => {
+            const next = new Set(ids);
+            if (!next.delete(id)) next.add(id);
+            return next;
+        });
 
     if (page.error) return <p className="text-sm text-destructive">{errorText(page.error)}</p>;
     if (!page.data) return <Spinner className="size-4 text-muted-foreground" />;
@@ -38,8 +48,8 @@ export function FindingsBlock({ source, jobId }: { source: string; jobId: string
                     key={finding.id}
                     finding={finding}
                     source={source}
-                    open={openId === finding.id}
-                    onToggle={() => setOpenId(openId === finding.id ? null : finding.id)}
+                    open={openIds.has(finding.id)}
+                    onToggle={() => toggle(finding.id)}
                 />
             ))}
             {items.length < Math.min(total, MAX_SHOWN) && (
@@ -71,9 +81,9 @@ function FindingCard({ finding, source, open, onToggle }: { finding: Finding; so
                 className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-muted/50"
                 onClick={onToggle}
             >
-                <Badge className={cn('w-20 shrink-0 justify-center capitalize', SEVERITY_CLASS[finding.severity])}>
+                <Chip className={cn('capitalize', SEVERITY_CLASS[finding.severity], 'px-2')}>
                     {finding.severity}
-                </Badge>
+                </Chip>
                 <span className="min-w-0 flex-1">
                     <span className="block font-semibold">{finding.title}</span>
                     {/* Every finding here is in this repository, so its prefix is left out. */}
@@ -103,14 +113,15 @@ function FindingDetails({ data }: { data: FindingDetail }) {
                 <Badge variant="outline">{data.confidence} confidence</Badge>
                 <Badge variant="outline">found by {data.detector}</Badge>
             </div>
-            {data.explanation && <Section title="What"><p>{data.explanation}</p></Section>}
-            {data.scenario && <Section title="How it goes wrong"><p>{data.scenario}</p></Section>}
-            <Section title="Fix"><p>{data.fix}</p></Section>
+            {data.explanation && <Section title="What"><MarkdownRenderer content={data.explanation} /></Section>}
+            {data.scenario && <Section title="How it goes wrong"><MarkdownRenderer content={data.scenario} /></Section>}
+            <Section title="Fix"><MarkdownRenderer content={data.fix} /></Section>
             {data.code && (
                 <Section title="Code">
-                    <ScrollArea horizontal type="auto" className="rounded-md bg-muted" viewportClassName="max-h-96">
-                        <pre className="p-3 text-xs">{data.code}</pre>
-                    </ScrollArea>
+                    {/* The file's extension picks the colours; one the highlighter lacks shows as plain text. */}
+                    <StreamingCodeBlock>
+                        <code className={`language-${data.file.split('.').pop()}`}>{data.code}</code>
+                    </StreamingCodeBlock>
                 </Section>
             )}
         </div>

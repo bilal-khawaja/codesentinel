@@ -71,7 +71,7 @@ export function StreamingCodeBlock({
             >
                 {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
             </button>
-            <ScrollArea horizontal type="auto" className="code-scroll my-3 rounded-lg border" viewportClassName="max-h-96">
+            <ScrollArea horizontal type="auto" className="code-scroll my-3 rounded-md bg-muted" viewportClassName="max-h-96">
                 {html ? (
                     <div dangerouslySetInnerHTML={{ __html: html }} />
                 ) : (

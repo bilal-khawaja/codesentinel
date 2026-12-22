@@ -1,15 +1,11 @@
 import { Link, useLocation, useNavigate } from '@tanstack/react-router';
-import { ChevronRight, FolderGit2, LayoutDashboard, Plus, Settings, X } from 'lucide-react';
+import { ChevronRight, FolderGit2, LayoutDashboard, MessageSquare, Plus, Settings, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import wordmark from '@/assets/codesentinel-wordmark.png';
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible';
 import {
     Sidebar,
     SidebarContent,
-    SidebarGroup,
-    SidebarGroupAction,
-    SidebarGroupContent,
-    SidebarGroupLabel,
     SidebarHeader,
     SidebarMenu,
     SidebarMenuAction,
@@ -22,15 +18,30 @@ import {
 import { useChatStore, type Chat } from '@/lib/chat-store';
 import { displayName } from '@/lib/projects';
 
-/** A list item whose content drops down on hover, not click. Keyboard focus opens it too. */
-function HoverDropdown({ item: Item, className, children }: { item: typeof SidebarMenuItem; className: string; children: ReactNode }) {
-    const [open, setOpen] = useState(false);
+const NAV_CLASS =
+    'h-7 rounded-lg text-[10px] font-semibold tracking-wide text-sidebar-foreground/70 hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground data-[active=true]:bg-sidebar-accent data-[active=true]:font-semibold data-[active=true]:text-sidebar-accent-foreground';
+const HEADING_CLASS = 'flex h-6 cursor-default select-none items-center gap-2 px-2 text-[10px] font-semibold tracking-wide text-sidebar-foreground/70';
+const LIST_CLASS = 'ml-3 w-auto gap-0 border-l border-sidebar-border pl-2';
+
+/** A list item whose content drops down on hover, not click. Keyboard focus opens it too. The caller closes it on mouse leave. */
+function HoverDropdown({
+    item: Item,
+    open,
+    setOpen,
+    className,
+    children,
+}: {
+    item: typeof SidebarMenuItem;
+    open: boolean;
+    setOpen: (open: boolean) => void;
+    className: string;
+    children: ReactNode;
+}) {
     return (
         <Collapsible asChild open={open}>
             <Item
                 className={className}
                 onMouseEnter={() => setOpen(true)}
-                onMouseLeave={() => setOpen(false)}
                 // Not focus from a click: it would hold the list open after the mouse left.
                 onFocus={(event) => event.target.matches(':focus-visible') && setOpen(true)}
                 onBlur={(event) => !event.currentTarget.contains(event.relatedTarget) && setOpen(false)}
@@ -42,6 +53,7 @@ function HoverDropdown({ item: Item, className, children }: { item: typeof Sideb
 }
 
 export function AppSidebar() {
+    const [overviewOpen, setOverviewOpen] = useState(false);
     const { pathname } = useLocation();
     const navigate = useNavigate();
     const projects = useChatStore((s) => s.projects);
@@ -65,114 +77,103 @@ export function AppSidebar() {
     const isOpen = (chat: Chat) => pathname === '/' && chat.id === activeId;
 
     return (
-        <Sidebar className="overflow-hidden rounded-r-2xl border-y">
-            <SidebarHeader className="px-4 pt-4 pb-8 [-webkit-app-region:drag]">
+        <Sidebar className="[&_[data-sidebar=sidebar]]:bg-sidebar">
+            <SidebarHeader className="px-4 py-4 [-webkit-app-region:drag]">
                 {/* Used as a mask, so the one image is black in light mode and white in dark mode. */}
                 <div
                     role="img"
                     aria-label="CodeSentinel"
-                    className="aspect-[742/62] w-28 min-[1000px]:w-36 bg-black [mask-size:contain] [mask-repeat:no-repeat] dark:bg-white"
+                    className="aspect-[742/62] w-28 bg-sidebar-foreground/70 [mask-size:contain] [mask-repeat:no-repeat]"
                     style={{ maskImage: `url("${wordmark}")` }}
                 />
             </SidebarHeader>
-            <SidebarContent className="gap-0">
-                <SidebarGroup className="py-0.5">
-                    <SidebarGroupContent>
-                        <SidebarMenu>
-                            <HoverDropdown item={SidebarMenuItem} className="group/overview">
-                                <SidebarMenuButton>
-                                    <LayoutDashboard />
-                                    <span>Overview</span>
-                                    <ChevronRight className="ml-auto transition-transform duration-300 group-data-[state=open]/overview:rotate-90" />
-                                </SidebarMenuButton>
-                                <CollapsibleContent className="overflow-hidden duration-300 ease-in-out data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down motion-reduce:animate-none">
-                                    <SidebarMenuSub className="mr-0 pr-0">
-                                        {projects.map((project) => (
-                                            <SidebarMenuSubItem key={project.id}>
-                                                <SidebarMenuSubButton asChild isActive={pathname === `/projects/${project.id}`}>
-                                                    <Link to="/projects/$projectId" params={{ projectId: project.id }}>
-                                                        <FolderGit2 />
-                                                        <span>{displayName(project, projects)}</span>
-                                                    </Link>
-                                                </SidebarMenuSubButton>
-                                            </SidebarMenuSubItem>
-                                        ))}
-                                    </SidebarMenuSub>
-                                </CollapsibleContent>
-                            </HoverDropdown>
-                        </SidebarMenu>
-                    </SidebarGroupContent>
-                </SidebarGroup>
-                <SidebarGroup className="py-0.5">
-                    {/* Its own hover area, so hovering a project below does not reveal this +. */}
-                    <div className="group/label relative">
-                        <SidebarGroupLabel className="text-sm text-sidebar-foreground/60">Projects</SidebarGroupLabel>
-                        <SidebarGroupAction
-                            asChild
-                            title="New project"
-                            className="top-1.5 right-1 opacity-0 transition-opacity duration-200 group-hover/label:opacity-100 focus-visible:opacity-100"
-                        >
+            <SidebarContent
+                className="no-scrollbar gap-0 p-2"
+                // Not on leaving Overview itself: closing then would move the projects from under the mouse.
+                onMouseLeave={() => setOverviewOpen(false)}
+            >
+                <SidebarMenu className="gap-0.5">
+                    <HoverDropdown item={SidebarMenuItem} open={overviewOpen} setOpen={setOverviewOpen} className="group/overview">
+                        <SidebarMenuButton className={NAV_CLASS}>
+                            <LayoutDashboard />
+                            <span>Overview</span>
+                            <ChevronRight className="ml-auto transition-transform duration-300 group-data-[state=open]/overview:rotate-90" />
+                        </SidebarMenuButton>
+                        <CollapsibleContent className="overflow-hidden duration-300 ease-in-out data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down motion-reduce:animate-none">
+                            {/* Same left edge as the lists under Projects and Chats. */}
+                            <SidebarMenuSub className={`${LIST_CLASS} mr-0 translate-x-0 gap-0 py-0 pr-0`}>
+                                {projects.map((project) => (
+                                    <SidebarMenuSubItem key={project.id}>
+                                        <SidebarMenuSubButton asChild isActive={pathname === `/projects/${project.id}`} className={NAV_CLASS}>
+                                            <Link to="/projects/$projectId" params={{ projectId: project.id }}>
+                                                <span>{displayName(project, projects)}</span>
+                                            </Link>
+                                        </SidebarMenuSubButton>
+                                    </SidebarMenuSubItem>
+                                ))}
+                            </SidebarMenuSub>
+                        </CollapsibleContent>
+                    </HoverDropdown>
+
+                    <SidebarMenuItem>
+                        <div className={HEADING_CLASS}>
+                            <FolderGit2 className="size-4 shrink-0" />
+                            Projects
+                        </div>
+                        <SidebarMenuAction asChild title="New project" className="top-0.5">
                             <Link to="/projects/new">
                                 <Plus />
                                 <span className="sr-only">New project</span>
                             </Link>
-                        </SidebarGroupAction>
-                    </div>
-                    <SidebarGroupContent>
-                        <SidebarMenu>
+                        </SidebarMenuAction>
+                        <SidebarMenu className={LIST_CLASS}>
                             {projects.map((project) => (
                                 <SidebarMenuItem key={project.id}>
                                     <SidebarMenuButton
+                                        className={NAV_CLASS}
                                         isActive={pathname === '/' && chats.some((c) => c.id === activeId && c.projectId === project.id)}
                                         onClick={() => openProject(project.id)}
                                     >
-                                        <FolderGit2 />
                                         <span>{displayName(project, projects)}</span>
                                     </SidebarMenuButton>
                                 </SidebarMenuItem>
                             ))}
                         </SidebarMenu>
-                    </SidebarGroupContent>
-                </SidebarGroup>
-                <SidebarGroup className="py-0.5">
-                    <SidebarGroupLabel className="text-sm text-sidebar-foreground/60">Chats</SidebarGroupLabel>
-                    <SidebarGroupContent>
-                        <SidebarMenu>
-                            <SidebarMenuItem>
-                                <SidebarMenuButton onClick={() => open(null)}>
-                                    <Plus />
-                                    <span>New chat</span>
-                                </SidebarMenuButton>
-                            </SidebarMenuItem>
+                    </SidebarMenuItem>
+
+                    <SidebarMenuItem>
+                        <div className={HEADING_CLASS}>
+                            <MessageSquare className="size-4 shrink-0" />
+                            Chats
+                        </div>
+                        <SidebarMenuAction className="top-0.5" aria-label="New chat" title="New chat" onClick={() => open(null)}>
+                            <Plus />
+                        </SidebarMenuAction>
+                        <ul className={`${LIST_CLASS} `}>
                             {chats
                                 .filter((c) => !c.projectId)
                                 .map((chat) => (
-                                    <SidebarMenuItem key={chat.id}>
-                                        <SidebarMenuButton isActive={isOpen(chat)} onClick={() => open(chat.id)}>
+                                    <li key={chat.id} className="group/menu-item relative">
+                                        <SidebarMenuButton className={NAV_CLASS} isActive={isOpen(chat)} onClick={() => open(chat.id)}>
                                             <span>{chat.title}</span>
                                         </SidebarMenuButton>
                                         <SidebarMenuAction showOnHover aria-label={`Delete ${chat.title}`} onClick={() => remove(chat.id)}>
                                             <X />
                                         </SidebarMenuAction>
-                                    </SidebarMenuItem>
+                                    </li>
                                 ))}
-                        </SidebarMenu>
-                    </SidebarGroupContent>
-                </SidebarGroup>
-                <SidebarGroup className="py-0.5">
-                    <SidebarGroupContent>
-                        <SidebarMenu>
-                            <SidebarMenuItem>
-                                <SidebarMenuButton asChild isActive={pathname === '/settings'}>
-                                    <Link to="/settings">
-                                        <Settings />
-                                        <span>Settings</span>
-                                    </Link>
-                                </SidebarMenuButton>
-                            </SidebarMenuItem>
-                        </SidebarMenu>
-                    </SidebarGroupContent>
-                </SidebarGroup>
+                        </ul>
+                    </SidebarMenuItem>
+
+                    <SidebarMenuItem>
+                        <SidebarMenuButton asChild isActive={pathname === '/settings'} className={NAV_CLASS}>
+                            <Link to="/settings">
+                                <Settings />
+                                <span>Settings</span>
+                            </Link>
+                        </SidebarMenuButton>
+                    </SidebarMenuItem>
+                </SidebarMenu>
             </SidebarContent>
         </Sidebar>
     );

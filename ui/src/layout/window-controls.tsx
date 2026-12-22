@@ -12,7 +12,7 @@ const CONTROLS: { action: WindowAction; label: string; icon: typeof X; hover: st
 /** The app's own window buttons: the window has no native frame. */
 export function WindowControls() {
     return (
-        <div className="flex gap-1 pr-2 [-webkit-app-region:no-drag]">
+        <div className="flex gap-1 [-webkit-app-region:no-drag]">
             {CONTROLS.map(({ action, label, icon: Icon, hover }) => (
                 <button
                     key={action}

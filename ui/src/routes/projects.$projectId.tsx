@@ -1,7 +1,6 @@
-import { AlertDialog, Button as HeroButton, TextArea } from '@heroui/react';
+import { AlertDialog, Button as HeroButton, TextArea, Chip } from '@heroui/react';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
-import { RefreshCw, Trash2 } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
+import { Trash2 } from 'lucide-react';
 import { Label } from '@/components/ui/label';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -54,13 +53,13 @@ function ProjectPage() {
 
     return (
         <ScrollArea type="auto" className="h-full" viewportClassName="[&>div]:block!">
-            <div className="flex w-full max-w-5xl flex-col gap-6 px-4 pb-6 sm:px-6">
+            <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 p-6 py-8">
                 <header className="flex flex-col gap-1">
                     <div className="mb-5 flex flex-wrap items-center gap-x-8 gap-y-3">
-                        <h1 className="min-w-0 break-words text-4xl font-bold tracking-tight sm:text-5xl">{displayName(project, projects)}</h1>
+                        <h1 className="min-w-0 break-words text-xl font-bold">{displayName(project, projects)}</h1>
                         <div className="flex items-center gap-2">
-                            <HeroButton size="sm" variant="outline" className="button--black h-7 gap-1.5 px-2.5 text-xs [&_svg]:size-3.5" isDisabled={scanning} onPress={scanAgain}>
-                                <RefreshCw /> Scan again
+                            <HeroButton size="sm" variant="outline" className="button--black h-6 px-2 text-[11px]" isDisabled={scanning} onPress={scanAgain}>
+                                Scan again
                             </HeroButton>
                             <AlertDialog>
                                 <HeroButton size="sm" variant="ghost" className="h-7 gap-1.5 px-2 text-xs text-destructive [&_svg]:size-3.5">
@@ -103,12 +102,12 @@ function ProjectPage() {
 
                 {counts.length > 0 && (
                     <section className="flex flex-col gap-2">
-                        <h2 className="text-lg font-semibold">Vulnerabilities</h2>
+                        <h2 className="text-base font-semibold">Vulnerabilities</h2>
                         <div className="flex flex-wrap gap-2">
                             {counts.map((severity) => (
-                                <Badge key={severity} className={SEVERITY_CLASS[severity]}>
+                                <Chip key={severity} className={SEVERITY_CLASS[severity]}>
                                     {project.scan?.bySeverity[severity]} {severity}
-                                </Badge>
+                                </Chip>
                             ))}
                         </div>
                     </section>
@@ -129,7 +128,7 @@ function ProjectPage() {
 
                 {own.length > 0 && (
                     <section className="flex flex-col gap-2">
-                        <h2 className="text-lg font-semibold">Sessions</h2>
+                        <h2 className="text-base font-semibold">Sessions</h2>
                         <div className="max-w-md">
                             {/* Narrow windows drop the message count so the name keeps room. */}
                             <Table className="table-fixed text-center">

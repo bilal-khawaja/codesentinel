@@ -19,8 +19,8 @@ function RootLayout() {
                 <AppSidebar />
                 <SidebarInset className="h-screen min-w-0 overflow-hidden">
                     {/* Moves the window, in place of the title bar. The trigger opts itself out. */}
-                    <div className="flex shrink-0 items-center justify-between [-webkit-app-region:drag]">
-                        <SidebarTrigger className="m-2" />
+                    <div className="flex shrink-0 items-center justify-between border-b px-2 py-1 [-webkit-app-region:drag]">
+                        <SidebarTrigger className="-ml-1 size-9" />
                         <WindowControls />
                     </div>
                     <div className="min-h-0 flex-1">

@@ -52,6 +52,8 @@ SET_SCOPE = """
 MATCH (e:__Entity__ {sourceType: 'code'}) WHERE e.file STARTS WITH $prefix
 SET e.scope = $scope
 """
+# Ingest and linking match entities by id: without this index every match reads all entities.
+CREATE_ENTITY_INDEX = "CREATE INDEX IF NOT EXISTS FOR (e:__Entity__) ON (e.id)"
 DELETE_RULE_FINDINGS = """
 MATCH (f:Finding {rule_id: $rule}) WHERE f.file STARTS WITH $prefix
 DETACH DELETE f
@@ -348,6 +350,7 @@ async def scan(
     options = options or ScanOptions()
     graph = create_graph_database_connection(credentials)
     await _preflight(graph, model, options.rules_only)
+    await asyncio.to_thread(graph.query, CREATE_ENTITY_INDEX)
 
     _report(options, "fetching")
     with open_source(target, options.ref, options.restrict_local) as source:

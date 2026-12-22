@@ -4,6 +4,7 @@ import { useState, type FormEvent } from 'react';
 import { FolderOpen } from 'lucide-react';
 import { Label } from '@/components/ui/label';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { SettingsPage } from '@/components/settings-page';
 import { useChatStore } from '@/lib/chat-store';
 import { projectName } from '@/lib/projects';
 import { scanTarget } from '@/lib/scan-target';
@@ -34,34 +35,35 @@ function NewProjectPage() {
 
     return (
         <ScrollArea type="auto" className="h-full">
-            <form className="flex max-w-md flex-col gap-3 px-6 pb-6" onSubmit={create}>
-                <h1 className="mb-6 text-4xl font-bold tracking-tight sm:text-5xl">New project</h1>
-                <Label htmlFor="source">GitHub URL or folder</Label>
-                <div className="flex items-center gap-2">
+            <SettingsPage title="New project" description="Scan a repository and chat about it.">
+                <form className="flex flex-col gap-3" onSubmit={create}>
+                    <Label htmlFor="source">GitHub URL or folder</Label>
+                    <div className="flex items-center gap-2">
+                        <Input
+                            id="source"
+                            className="w-full"
+                            placeholder="https://github.com/owner/repo"
+                            value={source}
+                            onChange={(event) => setSource(event.target.value)}
+                        />
+                        <Button size="sm" variant="outline" className="button--black h-7 gap-1.5 self-center px-2.5 text-xs [&_svg]:size-3.5" onPress={() => void chooseFolder()}>
+                            <FolderOpen /> Folder
+                        </Button>
+                    </div>
+                    <Label htmlFor="name">Name</Label>
                     <Input
-                        id="source"
+                        id="name"
                         className="w-full"
-                        placeholder="https://github.com/owner/repo"
-                        value={source}
-                        onChange={(event) => setSource(event.target.value)}
+                        maxLength={60}
+                        placeholder={target ? projectName(target) : 'Named after the repository'}
+                        value={name}
+                        onChange={(event) => setName(event.target.value)}
                     />
-                    <Button size="sm" variant="outline" className="button--black h-7 gap-1.5 self-center px-2.5 text-xs [&_svg]:size-3.5" onPress={() => void chooseFolder()}>
-                        <FolderOpen /> Folder
+                    <Button type="submit" isDisabled={!target}>
+                        Create
                     </Button>
-                </div>
-                <Label htmlFor="name">Name</Label>
-                <Input
-                    id="name"
-                    className="w-full"
-                    maxLength={60}
-                    placeholder={target ? projectName(target) : 'Named after the repository'}
-                    value={name}
-                    onChange={(event) => setName(event.target.value)}
-                />
-                <Button type="submit" isDisabled={!target}>
-                    Create
-                </Button>
-            </form>
+                </form>
+            </SettingsPage>
         </ScrollArea>
     );
 }
